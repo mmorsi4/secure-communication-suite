@@ -1,0 +1,44 @@
+# AGENTS.md — Secure Communication Suite (CSE461)
+
+## Project Conventions
+- **Root Layout:** Modules live directly at the repository root (`asymmetric/`, `auth/`, `block_cipher/`, `hashing/`, `key_management/`, `services/`, `tests/`).
+- **No `__init__.py` or `__pycache__`:** Uses Python 3 implicit namespace packages. Run Python with `-B` (e.g., `python -B -m unittest discover -s tests -v`) to avoid generating `__pycache__`.
+- **OOP Interfaces:** Shared abstract base classes live in `interfaces.py` (`BlockCipher`, `AsymmetricCipher`, `HashFunction`, `KeyStore`, `Authenticator`).
+- **Cryptographic Reminders:**
+  - **Always hash before RSA `sign` / `verify`:** Never sign raw unhashed messages. `RSACipher.sign` and `RSACipher.verify` hash `bytes` with **SHA-256** (most common hash for RSA signatures) before modular exponentiation. Once `SHA256Hasher` is implemented, inject `RSACipher(hasher=SHA256Hasher())`.
+  - **Never reuse AES-EAX nonces:** Each message encrypted by `AESCipher` / `EncryptionWorker` must use a fresh `AES.new(key, AES.MODE_EAX)` instance and transmit `(nonce, ciphertext, tag)`.
+
+---
+
+## Project TODOs
+
+### 1. Key Management & Randomness (`key_management/`)
+- [x] `SecureRandom.trng()` backed by Outshift QRNG API (`key_management/random_gen.py`).
+- [ ] **Create a PRNG / DRBG seeded by `SecureRandom.trng()`:** Fetch a quantum seed (e.g., 256–512 bits) once via `trng()` and expand it locally (e.g., SHA-256 counter/HMAC-DRBG) so RSA prime generation and tests do not exhaust the 100,000 bits/day QRNG API limit.
+- [ ] Implement `KeyManager` (`key_management/key_manager.py`): `generate_symmetric_key`, `generate_keypair`, `wrap_session_key`, `unwrap_session_key`.
+- [ ] Implement `EncryptedFileKeyStore` (`key_management/key_store.py`): `save_key`, `load_key`, `delete_key` (protected at rest with PBKDF2 + AES).
+
+### 2. Hashing (`hashing/`)
+- [x] Implement `SHA256Hasher` (`hashing/sha256_hasher.py`): `digest`, `hexdigest`, `verify`, `hmac_sign`, `hmac_verify`.
+- [ ] Implement `MD5Hasher` (`hashing/md5_hasher.py`): `digest`, `hexdigest`, `verify`.
+- [ ] Wire `SHA256Hasher` into `RSACipher(hasher=SHA256Hasher())` for RSA `sign` / `verify`.
+
+### 3. Block Ciphers (`block_cipher/`)
+- [ ] Implement `AESCipher` (`block_cipher/aes_cipher.py`): `encrypt`, `decrypt` (AES-EAX or AES-GCM).
+- [ ] Implement `DESCipher` (`block_cipher/des_cipher.py`): `encrypt`, `decrypt`.
+- [ ] Update `EncryptionWorker` (`block_cipher/workers.py`) to create a fresh `AES.new(self.key, AES.MODE_EAX)` per message and output `(nonce, ciphertext, tag)`.
+
+### 4. Asymmetric Cryptography (`asymmetric/`)
+- [x] `RSACipher` key generation, Miller–Rabin primality testing, `encrypt`, `decrypt`, and SHA-256-hashed `sign` / `verify` (`asymmetric/rsa_cipher.py`).
+- [ ] Implement `ECCCipher` (`asymmetric/ecc_cipher.py`): `generate_keypair`, `encrypt`, `decrypt`, `sign`, `verify`.
+
+### 5. Authentication (`auth/`)
+- [ ] Implement `PasswordAuthenticator` (`auth/password_auth.py`): salted `PBKDF2-HMAC-SHA256` registration and constant-time verification.
+- [ ] Implement `CertificateAuthenticator` (`auth/cert_auth.py`): challenge–response using `RSACipher.sign` / `RSACipher.verify` (hashing challenges first).
+- [ ] Implement `AuthManager` (`auth/auth_manager.py`): `login_with_password`, `validate_session`, `logout`.
+
+### 6. Internet Services Security (`services/`) & Testing (`tests/`)
+- [ ] Implement `SecureProtocol` (`services/protocol.py`): handshake, RSA key exchange, encrypted/authenticated packet framing.
+- [ ] Implement `SecureServer` (`services/server.py`) and `SecureClient` (`services/client.py`) for data in transit.
+- [ ] Implement `SecureVault` (`services/vault.py`) for data at rest.
+- [ ] Add unit & integration tests in `tests/` (mocking `trng()` in offline tests so the QRNG quota is preserved).
