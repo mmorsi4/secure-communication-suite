@@ -104,12 +104,16 @@ class RSACipher(AsymmetricCipher):
             raise ValueError("ciphertext integer must satisfy 0 <= ciphertext < n")
         return pow(ciphertext, d, n)
 
-    def sign(self, message_digest: int, private_key: tuple[int, int]) -> int:
-        """Sign an integer digest with the private key (stub for Phase 3/4)."""
-        # TODO: Implement RSA signing (e.g., padded digest / PSS or textbook pow(digest, d, n)).
-        raise NotImplementedError("RSACipher.sign is not implemented yet.")
+    def sign(self, message_digest: int, private_key: tuple[int, ...]) -> int:
+        """Sign an integer digest with the private key using textbook RSA."""
+        n, d = private_key[:2]
+        if not (0 <= message_digest < n):
+            raise ValueError("message_digest must satisfy 0 <= message_digest < n")
+        return pow(message_digest, d, n)
 
     def verify(self, message_digest: int, signature: int, public_key: tuple[int, int]) -> bool:
-        """Verify an RSA signature with the public key (stub for Phase 3/4)."""
-        # TODO: Implement RSA signature verification.
-        raise NotImplementedError("RSACipher.verify is not implemented yet.")
+        """Verify an RSA signature with the public key using textbook RSA."""
+        n, e = public_key
+        if not (0 <= message_digest < n) or not (0 <= signature < n):
+            return False
+        return pow(signature, e, n) == message_digest
