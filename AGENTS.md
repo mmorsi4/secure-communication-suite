@@ -20,7 +20,7 @@
 
 ### 2. Hashing (`hashing/`)
 - [x] Implement `SHA256Hasher` (`hashing/sha256_hasher.py`): `digest`, `hexdigest`, `verify`, `hmac_sign`, `hmac_verify`.
-- [ ] Implement `MD5Hasher` (`hashing/md5_hasher.py`): `digest`, `hexdigest`, `verify`.
+- [x] Implement `MD5Hasher` (`hashing/md5_hasher.py`): `digest`, `hexdigest`, `verify`.
 - [ ] Wire `SHA256Hasher` into `RSACipher(hasher=SHA256Hasher())` for RSA `sign` / `verify`.
 
 ### 3. Block Ciphers (`block_cipher/`)

@@ -6,7 +6,7 @@ load_dotenv()
 
 QRNG_API_URL = "https://api.qrng.outshift.com/api/v1/random_numbers"
 
-# TODO: turn all functions to use CSPRNG instead of TRNG (TRNG at the base of it)
+# todo: turn all functions to use csprng instead of trng (trng at the base of it)
 
 class SecureRandom:
     """Provides random bytes and integers sourced from the Outshift QRNG API."""

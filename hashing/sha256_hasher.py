@@ -4,7 +4,7 @@ from interfaces import HashFunction
 
 MASK = 0xFFFFFFFF
 
-# Initial hash values
+# initial hash values
 H_INITIAL = [
     0x6A09E667,
     0xBB67AE85,
@@ -37,54 +37,50 @@ K = [
 ]
 
 
-# ============================================================
-# HELPER FUNCTIONS
-# ============================================================
+# helper functions
 
-# Circular right rotation
+# circular right rotation
 def ROTR(x: int, n: int) -> int:
     return ((x >> n) | (x << (32 - n))) & MASK
 
 
-# Small sigma 0
+# small sigma 0
 def sigma0(x: int) -> int:
     return ROTR(x, 7) ^ ROTR(x, 18) ^ (x >> 3)
 
 
-# Small sigma 1
+# small sigma 1
 def sigma1(x: int) -> int:
     return ROTR(x, 17) ^ ROTR(x, 19) ^ (x >> 10)
 
 
-# Capital sigma 0
+# capital sigma 0
 def Sigma0(x: int) -> int:
     return ROTR(x, 2) ^ ROTR(x, 13) ^ ROTR(x, 22)
 
 
-# Capital sigma 1
+# capital sigma 1
 def Sigma1(x: int) -> int:
     return ROTR(x, 6) ^ ROTR(x, 11) ^ ROTR(x, 25)
 
 
-# Choose function
+# choose function
 def Ch(x: int, y: int, z: int) -> int:
     return (x & y) ^ (~x & z)
 
 
-# Majority function
+# majority function
 def Maj(x: int, y: int, z: int) -> int:
     return (x & y) ^ (x & z) ^ (y & z)
 
 
-# ============================================================
-# STEP 1: PREPARE MESSAGE SCHEDULE W
-# ============================================================
+# step 1: prepare message schedule w
 
 def prepare_message_schedule(block: bytes) -> list[int]:
-    # Divide the 512-bit block into 16 words of 32 bits
+    # divide the 512-bit block into 16 words of 32 bits
     W = list(struct.unpack(">16I", block))
 
-    # Expand the schedule to 64 words
+    # expand the schedule to 64 words
     for t in range(16, 64):
         Wt = (
             sigma1(W[t - 2]) +
@@ -97,20 +93,18 @@ def prepare_message_schedule(block: bytes) -> list[int]:
     return W
 
 
-# ============================================================
-# STEP 2, 3, 4: PROCESS ONE MESSAGE BLOCK
-# ============================================================
+# step 2, 3, 4: process one message block
 
 def process_block(block: bytes, H: list[int]) -> list[int]:
-    # STEP 1: Prepare message schedule
+    # step 1: prepare message schedule
     W = prepare_message_schedule(block)
 
-    # STEP 2: Initialize working variables
+    # step 2: initialize working variables
     a, b, c, d, e, f, g, h = H
 
-    # STEP 3: Perform the 64 rounds
+    # step 3: perform the 64 rounds
     for t in range(64):
-        # Calculate T1
+        # calculate t1
         T1 = (
             h +
             Sigma1(e) +
@@ -119,13 +113,13 @@ def process_block(block: bytes, H: list[int]) -> list[int]:
             K[t]
         ) & MASK
 
-        # Calculate T2
+        # calculate t2
         T2 = (
             Sigma0(a) +
             Maj(a, b, c)
         ) & MASK
 
-        # Update working variables
+        # update working variables
         h = g
         g = f
         f = e
@@ -136,7 +130,7 @@ def process_block(block: bytes, H: list[int]) -> list[int]:
         b = a
         a = (T1 + T2) & MASK
 
-    # STEP 4: Update intermediate hash values
+    # step 4: update intermediate hash values
     values = [a, b, c, d, e, f, g, h]
     H = [
         (H[i] + values[i]) & MASK
@@ -166,28 +160,28 @@ class SHA256Hasher(HashFunction):
         else:
             message = bytes(data)
 
-        # Initialize hash values
+        # initialize hash values
         H = H_INITIAL.copy()
 
-        # Original message length in bits
+        # original message length in bits
         original_length = len(message) * 8
 
-        # Padding: append one bit (represented by 0x80)
+        # padding: append one bit (represented by 0x80)
         message += b"\x80"
 
-        # Pad until length is 56 modulo 64
+        # pad until length is 56 modulo 64
         while len(message) % 64 != 56:
             message += b"\x00"
 
-        # Append original message length as 64-bit integer
+        # append original message length as 64-bit integer
         message += original_length.to_bytes(8, "big")
 
-        # Process all 512-bit blocks
+        # process all 512-bit blocks
         for offset in range(0, len(message), 64):
             block = message[offset:offset + 64]
             H = process_block(block, H)
 
-        # Produce final 256-bit digest as raw bytes
+        # produce final 256-bit digest as raw bytes
         return b"".join(value.to_bytes(4, "big") for value in H)
 
     def hexdigest(self, data: bytes | str) -> str:
