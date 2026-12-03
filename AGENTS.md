@@ -24,9 +24,9 @@
 - [ ] Wire `SHA256Hasher` into `RSACipher(hasher=SHA256Hasher())` for RSA `sign` / `verify`.
 
 ### 3. Block Ciphers (`block_cipher/`)
-- [ ] Implement `AESCipher` (`block_cipher/aes_cipher.py`): `encrypt`, `decrypt` (AES-EAX or AES-GCM).
-- [ ] Implement `DESCipher` (`block_cipher/des_cipher.py`): `encrypt`, `decrypt`.
-- [ ] Update `EncryptionWorker` (`block_cipher/workers.py`) to create a fresh `AES.new(self.key, AES.MODE_EAX)` per message and output `(nonce, ciphertext, tag)`.
+- [x] Implement `AESCipher` (`block_cipher/aes_cipher.py`): AES-128/192/256 from scratch (Stallings Ch 5–6) in EAX mode (CTR + CMAC); `encrypt` → `(nonce, ciphertext, tag)`, `decrypt` verifies the tag first.
+- [x] Implement `DESCipher` (`block_cipher/des_cipher.py`): DES / 3DES-EDE from scratch (Stallings Ch 4, 7) in EAX mode; same `(nonce, ciphertext, tag)` interface.
+- [x] Update `EncryptionWorker` (`block_cipher/workers.py`) to use a fresh nonce per message (via `AESCipher.encrypt`) and output `(nonce, ciphertext, tag)`.
 
 ### 4. Asymmetric Cryptography (`asymmetric/`)
 - [x] `RSACipher` key generation, Miller–Rabin primality testing, `encrypt`, `decrypt`, and SHA-256-hashed `sign` / `verify` (`asymmetric/rsa_cipher.py`).
