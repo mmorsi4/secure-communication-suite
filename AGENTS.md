@@ -33,9 +33,13 @@
 - [ ] Implement `ECCCipher` (`asymmetric/ecc_cipher.py`): `generate_keypair`, `encrypt`, `decrypt`, `sign`, `verify`.
 
 ### 5. Authentication (`auth/`)
-- [ ] Implement `PasswordAuthenticator` (`auth/password_auth.py`): salted `PBKDF2-HMAC-SHA256` registration and constant-time verification.
-- [ ] Implement `CertificateAuthenticator` (`auth/cert_auth.py`): challenge–response using `RSACipher.sign` / `RSACipher.verify` (hashing challenges first).
-- [ ] Implement `AuthManager` (`auth/auth_manager.py`): `login_with_password`, `validate_session`, `logout`.
+- [x] Implement `PasswordAuthenticator` (`auth/password_auth.py`): salted `PBKDF2-HMAC-SHA256` registration and constant-time verification, password policy, account lockout, rehash-on-login, JSON persistence of hashes.
+- [x] PBKDF2-HMAC-SHA256 from scratch on `SHA256Hasher` (`auth/kdf.py`); `backend="builtin"` (from scratch) and `"hashlib"` (C, default so 600k iterations stay fast) give identical output. Reuse it for `EncryptedFileKeyStore`.
+- [x] RSA hash-then-sign helpers (`auth/signatures.py`): SHA-256 + EMSA-PKCS1-v1_5 encoding before `RSACipher.sign` / `verify`. Use `sign_bytes` / `verify_bytes` for any byte message (handshakes, etc.).
+- [x] Mini PKI (`auth/certificates.py`): `Certificate`, `CertificateAuthority` (self-signed root, issue, verify, revoke/CRL).
+- [x] Implement `CertificateAuthenticator` (`auth/cert_auth.py`): CA-validated certificate (or pinned raw key) registration; single-use, expiring, user-bound challenge–response.
+- [x] Implement `AuthManager` (`auth/auth_manager.py`): `login_with_password`, `begin_certificate_login` / `login_with_certificate`, `validate_session`, `logout`, `logout_all`, `change_password`; tokens stored as SHA-256 hashes with TTL.
+- Tests: `python -B -m unittest discover -s tests -p "test_auth.py" -v` (offline; `python -m unittest tests.test_auth` can collide with a site-packages `tests` package).
 
 ### 6. Internet Services Security (`services/`) & Testing (`tests/`)
 - [ ] Implement `SecureProtocol` (`services/protocol.py`): handshake, RSA key exchange, encrypted/authenticated packet framing.
