@@ -52,12 +52,10 @@ class TestRSAKeyGeneration(unittest.TestCase):
 
     def _verify_keypair(self, bits: int):
         key = self.rsa.generate_keypair(bits)
-        self.assertEqual(set(key.keys()), {"public_key", "private_key", "p", "q"})
+        self.assertEqual(set(key.keys()), {"public_key", "private_key"})
 
         n, e = key["public_key"]
-        priv_n, d = key["private_key"]
-        p = key["p"]
-        q = key["q"]
+        priv_n, d, p, q = key["private_key"]
 
         self.assertEqual(n, priv_n)
         self.assertEqual(n, p * q)
