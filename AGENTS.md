@@ -13,10 +13,10 @@
 ## Project TODOs
 
 ### 1. Key Management & Randomness (`key_management/`)
-- [x] `SecureRandom.trng()` backed by Outshift QRNG API (`key_management/random_gen.py`).
-- [ ] **Create a PRNG / DRBG seeded by `SecureRandom.trng()`:** Fetch a quantum seed (e.g., 256–512 bits) once via `trng()` and expand it locally (e.g., SHA-256 counter/HMAC-DRBG) so RSA prime generation and tests do not exhaust the 100,000 bits/day QRNG API limit.
-- [ ] Implement `KeyManager` (`key_management/key_manager.py`): `generate_symmetric_key`, `generate_keypair`, `wrap_session_key`, `unwrap_session_key`.
-- [ ] Implement `EncryptedFileKeyStore` (`key_management/key_store.py`): `save_key`, `load_key`, `delete_key` (protected at rest with PBKDF2 + AES).
+- [x] `SecureRandom.trng()` backed by QCI uQRNG and Outshift QRNG APIs (`key_management/random_gen.py`).
+- [x] **Create a PRNG / DRBG seeded by `SecureRandom.trng()`:** `HMACDRBG` (NIST SP 800-90A SHA-256) seeded from quantum entropy via `trng()` with automatic reseeding (`key_management/random_gen.py`).
+- [x] Implement `KeyManager` (`key_management/key_manager.py`): `generate_symmetric_key`, `generate_keypair`, RSA-OAEP `wrap_session_key`, `unwrap_session_key`, plus storage/rotation/serialization helpers.
+- [x] Implement `EncryptedFileKeyStore` (`key_management/key_store.py`): `save_key`, `load_key`, `delete_key` (protected at rest with PBKDF2-HMAC-SHA256 + AES-256-EAX).
 
 ### 2. Hashing (`hashing/`)
 - [x] Implement `SHA256Hasher` (`hashing/sha256_hasher.py`): `digest`, `hexdigest`, `verify`, `hmac_sign`, `hmac_verify`.
