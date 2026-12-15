@@ -2,12 +2,10 @@
 
 Follows Stallings, *Cryptography and Network Security* 8e:
 
-The block cipher is wrapped in EAX mode.
+The block cipher is wrapped in EAX mode (see block_cipher/modes.py).
 """
 
-import hmac
-import secrets
-
+from block_cipher.modes import eax_decrypt, eax_encrypt
 from interfaces import BlockCipher
 
 BLOCK_SIZE = 16  # AES block = 128 bits = 16 bytes (4x4 byte state)
@@ -212,56 +210,6 @@ def decrypt_block(block: bytes, words: list[list[int]]) -> bytes:
     return state_to_bytes(state)
 
 
-# ---------------------------------------------------------------------------
-# Modes of operation: CTR + CMAC/OMAC  ->  EAX
-# ---------------------------------------------------------------------------
-def _xor(a: bytes, b: bytes) -> bytes:
-    return bytes(x ^ y for x, y in zip(a, b))
-
-
-def _double(block: bytes) -> bytes:
-    """Multiply by x in GF(2^128) (CMAC subkey derivation, Rb = 0x87)."""
-    n = int.from_bytes(block, "big") << 1
-    if n >> 128:
-        n = (n ^ 0x87) & ((1 << 128) - 1)
-    return n.to_bytes(BLOCK_SIZE, "big")
-
-
-def ctr_mode(data: bytes, initial_counter: bytes, words) -> bytes:
-    """CTR: C_j = P_j XOR E(K, counter_j); the same function encrypts and decrypts."""
-    counter = int.from_bytes(initial_counter, "big")
-    out = bytearray()
-    for i in range(0, len(data), BLOCK_SIZE):
-        keystream = encrypt_block(counter.to_bytes(BLOCK_SIZE, "big"), words)
-        out += _xor(data[i:i + BLOCK_SIZE], keystream)  # last block may be partial
-        counter = (counter + 1) % (1 << 128)
-    return bytes(out)
-
-
-def cmac(data: bytes, words) -> bytes:
-    """CMAC: CBC-MAC with the last block XORed with subkey K1 (full) or K2 (padded)."""
-    l_value = encrypt_block(bytes(BLOCK_SIZE), words)
-    k1 = _double(l_value)
-    k2 = _double(k1)
-    if data and len(data) % BLOCK_SIZE == 0:
-        last = _xor(data[-BLOCK_SIZE:], k1)
-        data = data[:-BLOCK_SIZE]
-    else:
-        tail = data[len(data) - len(data) % BLOCK_SIZE:] if data else b""
-        padded = tail + b"\x80" + bytes(BLOCK_SIZE - len(tail) - 1)
-        last = _xor(padded, k2)
-        data = data[:len(data) - len(tail)]
-    x = bytes(BLOCK_SIZE)
-    for i in range(0, len(data), BLOCK_SIZE):
-        x = encrypt_block(_xor(x, data[i:i + BLOCK_SIZE]), words)
-    return encrypt_block(_xor(x, last), words)
-
-
-def omac(t: int, data: bytes, words) -> bytes:
-    """OMAC^t_K(M) = CMAC_K([t]_n || M): tweaks 0 (nonce), 1 (header), 2 (ciphertext)."""
-    return cmac(t.to_bytes(BLOCK_SIZE, "big") + data, words)
-
-
 class AESCipher(BlockCipher):
     """Symmetric authenticated encryption using AES-128/192/256 in EAX mode."""
 
@@ -270,32 +218,15 @@ class AESCipher(BlockCipher):
             raise ValueError("AES key size must be 16, 24, or 32 bytes")
         self.key_size_bytes = key_size_bytes
 
-    def _expand(self, key: bytes) -> list[list[int]]:
+    def _encryptor(self, key: bytes):
+        """Expand the key once and return a function that encrypts one 16-byte block."""
         if len(key) != self.key_size_bytes:
             raise ValueError(f"Key must be {self.key_size_bytes} bytes for this AESCipher")
-        return key_expansion(key)
+        words = key_expansion(key)
+        return lambda block: encrypt_block(block, words)
 
     def encrypt(self, plaintext: bytes, key: bytes) -> tuple[bytes, bytes, bytes]:
-        """Encrypt plaintext with key and return (nonce, ciphertext, tag).
-
-        A fresh random 16-byte nonce is generated on every call (never reuse a nonce).
-        """
-        words = self._expand(key)
-        nonce = secrets.token_bytes(BLOCK_SIZE)
-        n = omac(0, nonce, words)
-        h = omac(1, b"", words)                       # no associated header data
-        ciphertext = ctr_mode(plaintext, n, words)
-        c = omac(2, ciphertext, words)
-        tag = _xor(_xor(n, h), c)
-        return nonce, ciphertext, tag
+        return eax_encrypt(plaintext, self._encryptor(key), BLOCK_SIZE)
 
     def decrypt(self, nonce: bytes, ciphertext: bytes, tag: bytes, key: bytes) -> bytes:
-        """Verify the tag, then decrypt. Raises ValueError if the data was tampered with."""
-        words = self._expand(key)
-        n = omac(0, nonce, words)
-        h = omac(1, b"", words)
-        c = omac(2, ciphertext, words)
-        expected_tag = _xor(_xor(n, h), c)
-        if len(tag) == 0 or not hmac.compare_digest(expected_tag[:len(tag)], tag):
-            raise ValueError("MAC check failed: ciphertext or tag was modified")
-        return ctr_mode(ciphertext, n, words)
+        return eax_decrypt(nonce, ciphertext, tag, self._encryptor(key), BLOCK_SIZE)

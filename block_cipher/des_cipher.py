@@ -1,19 +1,17 @@
 """DES (Data Encryption Standard) and Triple DES implemented from scratch.
 
 Follows Stallings, *Cryptography and Network Security* 8e:
-Tables use the textbook's 1-based bit numbering (bit 1 = left-most bit).
+Tables are from Appendix C (Tables C.1-C.3) and use the textbook's 1-based bit numbering (bit 1 = left-most bit).
 
-The block cipher is wrapped in EAX mode`.
+The block cipher is wrapped in EAX mode (see block_cipher/modes.py).
 """
 
-import hmac
-import secrets
-
+from block_cipher.modes import eax_decrypt, eax_encrypt
 from interfaces import BlockCipher
 
 BLOCK_SIZE = 8  # DES block = 64 bits = 8 bytes
 
-# Initial Permutation IP (Table 4.2a)
+# Initial Permutation IP (Table C.1a)
 IP = [58, 50, 42, 34, 26, 18, 10, 2,
       60, 52, 44, 36, 28, 20, 12, 4,
       62, 54, 46, 38, 30, 22, 14, 6,
@@ -23,7 +21,7 @@ IP = [58, 50, 42, 34, 26, 18, 10, 2,
       61, 53, 45, 37, 29, 21, 13, 5,
       63, 55, 47, 39, 31, 23, 15, 7]
 
-# Inverse Initial Permutation IP^-1 (Table 4.2b)
+# Inverse Initial Permutation IP^-1 (Table C.1b)
 IP_INV = [40, 8, 48, 16, 56, 24, 64, 32,
           39, 7, 47, 15, 55, 23, 63, 31,
           38, 6, 46, 14, 54, 22, 62, 30,
@@ -33,7 +31,7 @@ IP_INV = [40, 8, 48, 16, 56, 24, 64, 32,
           34, 2, 42, 10, 50, 18, 58, 26,
           33, 1, 41, 9, 49, 17, 57, 25]
 
-# Expansion permutation E: 32 -> 48 bits (Table 4.2c)
+# Expansion permutation E: 32 -> 48 bits (Table C.1c)
 E = [32, 1, 2, 3, 4, 5,
      4, 5, 6, 7, 8, 9,
      8, 9, 10, 11, 12, 13,
@@ -43,13 +41,13 @@ E = [32, 1, 2, 3, 4, 5,
      24, 25, 26, 27, 28, 29,
      28, 29, 30, 31, 32, 1]
 
-# Permutation function P (Table 4.2d)
+# Permutation function P (Table C.1d)
 P = [16, 7, 20, 21, 29, 12, 28, 17,
      1, 15, 23, 26, 5, 18, 31, 10,
      2, 8, 24, 14, 32, 27, 3, 9,
      19, 13, 30, 6, 22, 11, 4, 25]
 
-# S-boxes S1..S8 (Table 4.3): row = outer bits (b1 b6), column = middle 4 bits
+# S-boxes S1..S8 (Table C.2): row = outer bits (b1 b6), column = middle 4 bits
 S_BOXES = [
     [[14, 4, 13, 1, 2, 15, 11, 8, 3, 10, 6, 12, 5, 9, 0, 7],
      [0, 15, 7, 4, 14, 2, 13, 1, 10, 6, 12, 11, 9, 5, 3, 8],
@@ -85,7 +83,7 @@ S_BOXES = [
      [2, 1, 14, 7, 4, 10, 8, 13, 15, 12, 9, 0, 3, 5, 6, 11]],
 ]
 
-# Key schedule: Permuted Choice One, 64 -> 56 bits; parity bits 8,16,...,64 dropped (Table 4.4b)
+# Key schedule: Permuted Choice One, 64 -> 56 bits; parity bits 8,16,...,64 dropped (Table C.3b)
 PC1 = [57, 49, 41, 33, 25, 17, 9,
        1, 58, 50, 42, 34, 26, 18,
        10, 2, 59, 51, 43, 35, 27,
@@ -95,7 +93,7 @@ PC1 = [57, 49, 41, 33, 25, 17, 9,
        14, 6, 61, 53, 45, 37, 29,
        21, 13, 5, 28, 20, 12, 4]
 
-# Permuted Choice Two, 56 -> 48 bits (Table 4.4c)
+# Permuted Choice Two, 56 -> 48 bits (Table C.3c)
 PC2 = [14, 17, 11, 24, 1, 5,
        3, 28, 15, 6, 21, 10,
        23, 19, 12, 4, 26, 8,
@@ -105,7 +103,7 @@ PC2 = [14, 17, 11, 24, 1, 5,
        44, 49, 39, 56, 34, 53,
        46, 42, 50, 36, 29, 32]
 
-# Left circular shifts per round (Table 4.4d)
+# Left circular shifts per round (Table C.3d)
 SHIFTS = [1, 1, 2, 2, 2, 2, 2, 2, 1, 2, 2, 2, 2, 2, 2, 1]
 
 
@@ -177,50 +175,6 @@ def make_block_encryptor(key: bytes):
     return lambda block: des_block(des_block(des_block(block, sk1), sk2[::-1]), sk3)
 
 
-def _xor(a: bytes, b: bytes) -> bytes:
-    return bytes(x ^ y for x, y in zip(a, b))
-
-
-def _double(block: bytes) -> bytes:
-    """Multiply by x in GF(2^64) (CMAC subkey derivation, Rb = 0x1B)."""
-    n = int.from_bytes(block, "big") << 1
-    if n >> 64:
-        n = (n ^ 0x1B) & ((1 << 64) - 1)
-    return n.to_bytes(BLOCK_SIZE, "big")
-
-
-def ctr_mode(data: bytes, initial_counter: bytes, encrypt_block) -> bytes:
-    """CTR: C_j = P_j XOR E(K, counter_j); the same function encrypts and decrypts."""
-    counter = int.from_bytes(initial_counter, "big")
-    out = bytearray()
-    for i in range(0, len(data), BLOCK_SIZE):
-        out += _xor(data[i:i + BLOCK_SIZE], encrypt_block(counter.to_bytes(BLOCK_SIZE, "big")))
-        counter = (counter + 1) % (1 << 64)
-    return bytes(out)
-
-
-def cmac(data: bytes, encrypt_block) -> bytes:
-    """CMAC: CBC-MAC with the last block XORed with subkey K1 (full) or K2 (padded)."""
-    k1 = _double(encrypt_block(bytes(BLOCK_SIZE)))
-    k2 = _double(k1)
-    if data and len(data) % BLOCK_SIZE == 0:
-        last = _xor(data[-BLOCK_SIZE:], k1)
-        data = data[:-BLOCK_SIZE]
-    else:
-        tail = data[len(data) - len(data) % BLOCK_SIZE:] if data else b""
-        last = _xor(tail + b"\x80" + bytes(BLOCK_SIZE - len(tail) - 1), k2)
-        data = data[:len(data) - len(tail)]
-    x = bytes(BLOCK_SIZE)
-    for i in range(0, len(data), BLOCK_SIZE):
-        x = encrypt_block(_xor(x, data[i:i + BLOCK_SIZE]))
-    return encrypt_block(_xor(x, last))
-
-
-def omac(t: int, data: bytes, encrypt_block) -> bytes:
-    """OMAC^t_K(M) = CMAC_K([t]_n || M): tweaks 0 (nonce), 1 (header), 2 (ciphertext)."""
-    return cmac(t.to_bytes(BLOCK_SIZE, "big") + data, encrypt_block)
-
-
 class DESCipher(BlockCipher):
     """Symmetric authenticated encryption using DES (8-byte key) or 3DES (16/24-byte key)
     in EAX mode."""
@@ -238,24 +192,7 @@ class DESCipher(BlockCipher):
         return make_block_encryptor(key)
 
     def encrypt(self, plaintext: bytes, key: bytes) -> tuple[bytes, bytes, bytes]:
-        """Encrypt plaintext with key and return (nonce, ciphertext, tag).
-
-        A fresh random 8-byte nonce is generated on every call (never reuse a nonce).
-        """
-        enc = self._encryptor(key)
-        nonce = secrets.token_bytes(BLOCK_SIZE)
-        n = omac(0, nonce, enc)
-        h = omac(1, b"", enc)                         # no associated header data
-        ciphertext = ctr_mode(plaintext, n, enc)
-        tag = _xor(_xor(n, h), omac(2, ciphertext, enc))
-        return nonce, ciphertext, tag
+        return eax_encrypt(plaintext, self._encryptor(key), BLOCK_SIZE)
 
     def decrypt(self, nonce: bytes, ciphertext: bytes, tag: bytes, key: bytes) -> bytes:
-        """Verify the tag, then decrypt. Raises ValueError if the data was tampered with."""
-        enc = self._encryptor(key)
-        n = omac(0, nonce, enc)
-        h = omac(1, b"", enc)
-        expected_tag = _xor(_xor(n, h), omac(2, ciphertext, enc))
-        if len(tag) == 0 or not hmac.compare_digest(expected_tag[:len(tag)], tag):
-            raise ValueError("MAC check failed: ciphertext or tag was modified")
-        return ctr_mode(ciphertext, n, enc)
+        return eax_decrypt(nonce, ciphertext, tag, self._encryptor(key), BLOCK_SIZE)
