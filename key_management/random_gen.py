@@ -12,11 +12,7 @@ load_dotenv()
 
 QCI_API_URL = "https://api.qci-prod.com"
 QCI_MAX_SAMPLES_PER_REQUEST = 1_000_000
-OUTSHIFT_API_URL = "https://api.qrng.outshift.com/api/v1/random_numbers"
-QRNG_API_URL = OUTSHIFT_API_URL
-OUTSHIFT_MAX_BLOCKS_PER_REQUEST = 1_000
 TOKEN_REFRESH_MARGIN = timedelta(seconds=60)
-VALID_PROVIDERS = ("qci", "outshift")
 
 
 class HMACDRBG:
@@ -94,22 +90,19 @@ class HMACDRBG:
 
 
 class SecureRandom:
-    """Generates random bytes and integers from an HMAC-DRBG seeded by QRNG (QCI or Outshift)."""
+    """Generates random bytes and integers from an HMAC-DRBG seeded by QCI QRNG."""
 
     def __init__(
         self,
         api_key: Optional[str] = None,
         api_url: Optional[str] = None,
         *,
-        provider: Optional[str] = None,
         seed: Optional[bytes] = None,
         entropy_source: Optional[Callable[[int], bytes]] = None,
         reseed_interval: int = 10_000,
         seed_bytes: int = 48,
         hasher: Optional[SHA256Hasher] = None,
     ) -> None:
-        if provider is not None and provider not in VALID_PROVIDERS:
-            raise ValueError(f"provider must be one of {VALID_PROVIDERS} or None")
         if isinstance(reseed_interval, bool) or not isinstance(reseed_interval, int) or reseed_interval < 1:
             raise ValueError("reseed_interval must be an integer >= 1")
         if isinstance(seed_bytes, bool) or not isinstance(seed_bytes, int) or seed_bytes < HMACDRBG.MIN_ENTROPY_BYTES:
@@ -117,10 +110,6 @@ class SecureRandom:
 
         self._explicit_api_key = api_key
         self._explicit_api_url = api_url
-        self._provider = provider
-        self._api_key = api_key or os.environ.get("QCI_API_TOKEN")
-        resolved_url = api_url or os.environ.get("QCI_API_URL") or QCI_API_URL
-        self._api_url = resolved_url.rstrip("/")
 
         self._hasher = hasher or SHA256Hasher()
         self._entropy_source = entropy_source
@@ -134,26 +123,6 @@ class SecureRandom:
         self._drbg: Optional[HMACDRBG] = (
             HMACDRBG(seed, hasher=self._hasher) if seed is not None else None
         )
-
-    def _resolve_provider(self) -> str:
-        provider = getattr(self, "_provider", None)
-        if provider is not None:
-            return provider
-
-        explicit_url = getattr(self, "_explicit_api_url", None)
-        if explicit_url:
-            if "outshift.com" in explicit_url:
-                return "outshift"
-            if "qci-prod.com" in explicit_url:
-                return "qci"
-
-        if getattr(self, "_explicit_api_key", None):
-            return "qci"
-        if os.environ.get("QCI_API_TOKEN"):
-            return "qci"
-        if os.environ.get("QRNG_OUTSHIFT_API_KEY"):
-            return "outshift"
-        raise RuntimeError("Neither QCI_API_TOKEN nor QRNG_OUTSHIFT_API_KEY is set.")
 
     def _qci_base_url(self) -> str:
         explicit_url = getattr(self, "_explicit_api_url", None)
@@ -241,47 +210,8 @@ class SecureRandom:
         response.raise_for_status()
         return self._parse_qrng_bytes(response.json(), num_bytes)
 
-    def _fetch_outshift_chunk(self, num_bytes: int) -> bytes:
-        api_key = getattr(self, "_explicit_api_key", None) or os.environ.get(
-            "QRNG_OUTSHIFT_API_KEY"
-        )
-        if not api_key:
-            raise RuntimeError("QRNG_OUTSHIFT_API_KEY is not set.")
-
-        url = getattr(self, "_explicit_api_url", None) or OUTSHIFT_API_URL
-        response = requests.post(
-            url,
-            json={
-                "encoding": "raw",
-                "format": "hexadecimal",
-                "bits_per_block": 8,
-                "number_of_blocks": num_bytes,
-            },
-            headers={"x-id-api-key": api_key},
-            timeout=15,
-        )
-        response.raise_for_status()
-        data = response.json()
-
-        items = data.get("random_numbers") if isinstance(data, dict) else None
-        if not isinstance(items, list) or len(items) != num_bytes:
-            raise RuntimeError(
-                f"Expected {num_bytes} random byte blocks from Outshift QRNG API."
-            )
-
-        hex_parts: list[str] = []
-        for item in items:
-            if not isinstance(item, dict) or not isinstance(item.get("hexadecimal"), str):
-                raise RuntimeError("Outshift QRNG API returned an invalid block entry.")
-            hex_parts.append(item["hexadecimal"].zfill(2))
-
-        raw = bytes.fromhex("".join(hex_parts))
-        if len(raw) != num_bytes:
-            raise RuntimeError("Outshift QRNG API returned unexpected byte count.")
-        return raw
-
     def trng(self, num_bytes: int) -> bytes:
-        """Fetch true quantum random bytes from the configured QRNG provider."""
+        """Fetch true quantum random bytes from the QCI QRNG API."""
         if isinstance(num_bytes, bool) or not isinstance(num_bytes, int):
             raise TypeError("num_bytes must be an integer")
         if num_bytes < 0:
@@ -289,19 +219,11 @@ class SecureRandom:
         if num_bytes == 0:
             return b""
 
-        provider = self._resolve_provider()
-        if provider == "outshift":
-            fetch_chunk = self._fetch_outshift_chunk
-            max_batch = OUTSHIFT_MAX_BLOCKS_PER_REQUEST
-        else:
-            fetch_chunk = self._fetch_qci_chunk
-            max_batch = QCI_MAX_SAMPLES_PER_REQUEST
-
         chunks: list[bytes] = []
         remaining = num_bytes
         while remaining > 0:
-            batch = min(remaining, max_batch)
-            chunks.append(fetch_chunk(batch))
+            batch = min(remaining, QCI_MAX_SAMPLES_PER_REQUEST)
+            chunks.append(self._fetch_qci_chunk(batch))
             remaining -= batch
         return b"".join(chunks)
 

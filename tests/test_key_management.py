@@ -11,8 +11,6 @@ from key_management.key_manager import KeyManager
 from key_management.key_store import EncryptedFileKeyStore
 from key_management.random_gen import (
     HMACDRBG,
-    OUTSHIFT_API_URL,
-    OUTSHIFT_MAX_BLOCKS_PER_REQUEST,
     QCI_MAX_SAMPLES_PER_REQUEST,
     SecureRandom,
 )
@@ -180,59 +178,6 @@ class TestSecureRandom(unittest.TestCase):
             rng = SecureRandom(api_key=None)
             with self.assertRaises(RuntimeError):
                 rng.trng(8)
-
-    def test_outshift_autodetect_and_parsing(self):
-        captured: list[tuple[str, dict, dict]] = []
-
-        def fake_post(url, json=None, headers=None, timeout=None):
-            captured.append((url, json, headers))
-            n = json["number_of_blocks"]
-            return _FakeResponse(
-                200,
-                {
-                    "encoding": "raw",
-                    "random_numbers": [
-                        {"hexadecimal": format((i + 1) % 256, "x")} for i in range(n)
-                    ],
-                },
-            )
-
-        with patch.dict(os.environ, {"QRNG_OUTSHIFT_API_KEY": "outshift-key"}, clear=True):
-            rng = SecureRandom()
-            with patch("key_management.random_gen.requests.post", side_effect=fake_post):
-                out = rng.trng(OUTSHIFT_MAX_BLOCKS_PER_REQUEST + 3)
-
-        self.assertEqual(len(out), OUTSHIFT_MAX_BLOCKS_PER_REQUEST + 3)
-        self.assertEqual(out[:4], bytes([1, 2, 3, 4]))
-        self.assertEqual(captured[0][0], OUTSHIFT_API_URL)
-        self.assertEqual(captured[0][1]["number_of_blocks"], OUTSHIFT_MAX_BLOCKS_PER_REQUEST)
-        self.assertEqual(captured[1][1]["number_of_blocks"], 3)
-        self.assertEqual(captured[0][2]["x-id-api-key"], "outshift-key")
-
-    def test_explicit_provider_selection_and_validation(self):
-        with self.assertRaises(ValueError):
-            SecureRandom(provider="invalid")
-
-        def fake_post(url, json=None, headers=None, timeout=None):
-            if url.endswith("/auth/v1/access-tokens"):
-                return _FakeResponse(200, {"access_token": "tok"})
-            if "qci-prod.com" in url:
-                return _FakeResponse(200, [0x11] * json["n_samples"])
-            if "outshift.com" in url:
-                return _FakeResponse(
-                    200,
-                    {"random_numbers": [{"hexadecimal": "22"}] * json["number_of_blocks"]},
-                )
-            raise AssertionError(f"Unexpected URL: {url}")
-
-        env = {"QCI_API_TOKEN": "qci-tok", "QRNG_OUTSHIFT_API_KEY": "out-tok"}
-        with patch.dict(os.environ, env, clear=True):
-            rng_qci = SecureRandom(provider="qci")
-            rng_out = SecureRandom(provider="outshift")
-            with patch("key_management.random_gen.requests.post", side_effect=fake_post):
-                self.assertEqual(rng_qci.trng(3), b"\x11\x11\x11")
-                self.assertEqual(rng_out.trng(3), b"\x22\x22\x22")
-
 
 class TestKeyManager(unittest.TestCase):
     @classmethod

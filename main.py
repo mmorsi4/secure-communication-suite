@@ -36,11 +36,11 @@ from services.vault import SecureVault
 
 def _build_rng() -> tuple[SecureRandom, str]:
     """Use QRNG when configured, or fall back to OS-CSPRNG-seeded HMAC-DRBG."""
-    if os.environ.get("QCI_API_TOKEN") or os.environ.get("QRNG_OUTSHIFT_API_KEY"):
+    if os.environ.get("QCI_API_TOKEN"):
         return SecureRandom(), "QRNG-seeded HMAC-DRBG"
     return (
         SecureRandom(entropy_source=secrets.token_bytes),
-        "OS-CSPRNG-seeded HMAC-DRBG (set QCI_API_TOKEN or QRNG_OUTSHIFT_API_KEY for QRNG)",
+        "OS-CSPRNG-seeded HMAC-DRBG (set QCI_API_TOKEN for QRNG)",
     )
 
 
