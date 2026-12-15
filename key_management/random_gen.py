@@ -1,6 +1,5 @@
 from datetime import datetime, timedelta, timezone
 import os
-import threading
 from typing import Any, Callable, Optional
 
 from dotenv import load_dotenv
@@ -15,82 +14,8 @@ QCI_MAX_SAMPLES_PER_REQUEST = 1_000_000
 TOKEN_REFRESH_MARGIN = timedelta(seconds=60)
 
 
-class HMACDRBG:
-    """HMAC-DRBG using SHA-256."""
-
-    OUTLEN = 32
-    MIN_ENTROPY_BYTES = 32
-
-    def __init__(
-        self,
-        entropy_input: bytes,
-        nonce: bytes = b"",
-        personalization_string: bytes = b"",
-        hasher: Optional[SHA256Hasher] = None,
-    ) -> None:
-        if not isinstance(entropy_input, (bytes, bytearray)):
-            raise TypeError("entropy_input must be bytes")
-        if len(entropy_input) < self.MIN_ENTROPY_BYTES:
-            raise ValueError(
-                f"entropy_input must be at least {self.MIN_ENTROPY_BYTES} bytes"
-            )
-
-        self._hasher = hasher or SHA256Hasher()
-        self.K = b"\x00" * self.OUTLEN
-        self.V = b"\x01" * self.OUTLEN
-
-        seed_material = bytes(entropy_input) + bytes(nonce) + bytes(personalization_string)
-        self._update(seed_material)
-        self.reseed_counter = 1
-
-    def _hmac(self, key: bytes, data: bytes) -> bytes:
-        return self._hasher.hmac_sign(data, key)
-
-    def _update(self, provided_data: Optional[bytes] = None) -> None:
-        data = b"" if provided_data is None else bytes(provided_data)
-        self.K = self._hmac(self.K, self.V + b"\x00" + data)
-        self.V = self._hmac(self.K, self.V)
-        if provided_data:
-            self.K = self._hmac(self.K, self.V + b"\x01" + data)
-            self.V = self._hmac(self.K, self.V)
-
-    def reseed(self, entropy_input: bytes, additional_input: bytes = b"") -> None:
-        """Mix fresh entropy into the DRBG state and reset the counter."""
-        if not isinstance(entropy_input, (bytes, bytearray)):
-            raise TypeError("entropy_input must be bytes")
-        if len(entropy_input) < self.MIN_ENTROPY_BYTES:
-            raise ValueError(
-                f"entropy_input must be at least {self.MIN_ENTROPY_BYTES} bytes"
-            )
-        seed_material = bytes(entropy_input) + bytes(additional_input)
-        self._update(seed_material)
-        self.reseed_counter = 1
-
-    def generate(self, num_bytes: int, additional_input: bytes = b"") -> bytes:
-        """Generate pseudorandom bytes and rotate the internal state."""
-        if isinstance(num_bytes, bool) or not isinstance(num_bytes, int):
-            raise TypeError("num_bytes must be an integer")
-        if num_bytes < 0:
-            raise ValueError("num_bytes must be non-negative")
-        if num_bytes == 0:
-            return b""
-
-        extra = bytes(additional_input) if additional_input else None
-        if extra is not None:
-            self._update(extra)
-
-        output = bytearray()
-        while len(output) < num_bytes:
-            self.V = self._hmac(self.K, self.V)
-            output.extend(self.V)
-
-        self._update(extra)
-        self.reseed_counter += 1
-        return bytes(output[:num_bytes])
-
-
 class SecureRandom:
-    """Generates random bytes and integers from an HMAC-DRBG seeded by QCI QRNG."""
+    """Generates random bytes and integers from a SHA-256 counter DRBG seeded by QCI QRNG."""
 
     def __init__(
         self,
@@ -99,30 +24,15 @@ class SecureRandom:
         *,
         seed: Optional[bytes] = None,
         entropy_source: Optional[Callable[[int], bytes]] = None,
-        reseed_interval: int = 10_000,
-        seed_bytes: int = 48,
-        hasher: Optional[SHA256Hasher] = None,
     ) -> None:
-        if isinstance(reseed_interval, bool) or not isinstance(reseed_interval, int) or reseed_interval < 1:
-            raise ValueError("reseed_interval must be an integer >= 1")
-        if isinstance(seed_bytes, bool) or not isinstance(seed_bytes, int) or seed_bytes < HMACDRBG.MIN_ENTROPY_BYTES:
-            raise ValueError(f"seed_bytes must be an integer >= {HMACDRBG.MIN_ENTROPY_BYTES}")
-
         self._explicit_api_key = api_key
         self._explicit_api_url = api_url
-
-        self._hasher = hasher or SHA256Hasher()
         self._entropy_source = entropy_source
-        self._reseed_interval = reseed_interval
-        self._seed_bytes = seed_bytes
-        self._fixed_seed_only = seed is not None and entropy_source is None
-
+        self._hasher = SHA256Hasher()
+        self._seed = bytes(seed) if seed is not None else None
+        self._counter = 0
         self._access_token: Optional[str] = None
         self._token_expires_at: Optional[datetime] = None
-        self._lock = threading.Lock()
-        self._drbg: Optional[HMACDRBG] = (
-            HMACDRBG(seed, hasher=self._hasher) if seed is not None else None
-        )
 
     def _qci_base_url(self) -> str:
         explicit_url = getattr(self, "_explicit_api_url", None)
@@ -170,11 +80,7 @@ class SecureRandom:
 
     @staticmethod
     def _parse_qrng_bytes(data: Any, expected_count: int) -> bytes:
-        if isinstance(data, dict):
-            samples = data.get("random_numbers")
-        else:
-            samples = data
-
+        samples = data.get("random_numbers") if isinstance(data, dict) else data
         if not isinstance(samples, list) or len(samples) != expected_count:
             raise RuntimeError(
                 f"Expected {expected_count} random byte samples from QCI QRNG API."
@@ -227,52 +133,8 @@ class SecureRandom:
             remaining -= batch
         return b"".join(chunks)
 
-    def _get_lock(self) -> threading.Lock:
-        lock = getattr(self, "_lock", None)
-        if lock is None:
-            lock = self.__dict__.setdefault("_lock", threading.Lock())
-        return lock
-
-    def _get_entropy(self, num_bytes: int) -> bytes:
-        entropy_source = getattr(self, "_entropy_source", None)
-        if entropy_source is not None:
-            return entropy_source(num_bytes)
-        return self.trng(num_bytes)
-
-    def _ensure_drbg_locked(self) -> HMACDRBG:
-        drbg = getattr(self, "_drbg", None)
-        hasher = getattr(self, "_hasher", None)
-        seed_bytes = getattr(self, "_seed_bytes", 48)
-        reseed_interval = getattr(self, "_reseed_interval", 10_000)
-        fixed_seed_only = getattr(self, "_fixed_seed_only", False)
-
-        if drbg is None:
-            entropy = self._get_entropy(seed_bytes)
-            drbg = HMACDRBG(entropy, hasher=hasher)
-            self._drbg = drbg
-        elif not fixed_seed_only and drbg.reseed_counter > reseed_interval:
-            entropy = self._get_entropy(seed_bytes)
-            drbg.reseed(entropy)
-        return drbg
-
-    def reseed(self, entropy: Optional[bytes] = None, additional_input: bytes = b"") -> None:
-        """Reseed the DRBG with new entropy or fresh QRNG bytes."""
-        with self._get_lock():
-            seed_bytes = getattr(self, "_seed_bytes", 48)
-            hasher = getattr(self, "_hasher", None)
-            fresh = entropy if entropy is not None else self._get_entropy(seed_bytes)
-            drbg = getattr(self, "_drbg", None)
-            if drbg is None:
-                self._drbg = HMACDRBG(
-                    fresh,
-                    personalization_string=additional_input,
-                    hasher=hasher,
-                )
-            else:
-                drbg.reseed(fresh, additional_input)
-
     def random_bytes(self, length: int) -> bytes:
-        """Return random bytes from the seeded DRBG."""
+        """Return random bytes expanded locally from a 32-byte seed."""
         if isinstance(length, bool) or not isinstance(length, int):
             raise TypeError("length must be an integer")
         if length < 0:
@@ -280,9 +142,24 @@ class SecureRandom:
         if length == 0:
             return b""
 
-        with self._get_lock():
-            drbg = self._ensure_drbg_locked()
-            return drbg.generate(length)
+        seed = getattr(self, "_seed", None)
+        if seed is None:
+            entropy_source = getattr(self, "_entropy_source", None)
+            seed = entropy_source(32) if entropy_source is not None else self.trng(32)
+            self._seed = seed
+
+        hasher = getattr(self, "_hasher", None)
+        if hasher is None:
+            hasher = SHA256Hasher()
+            self._hasher = hasher
+
+        counter = getattr(self, "_counter", 0)
+        out = bytearray()
+        while len(out) < length:
+            out.extend(hasher.digest(seed + counter.to_bytes(8, "big")))
+            counter += 1
+        self._counter = counter
+        return bytes(out[:length])
 
     def random_below(self, upper_bound: int) -> int:
         """Return an unbiased random integer in [0, upper_bound)."""
@@ -292,7 +169,6 @@ class SecureRandom:
             return 0
 
         bits = upper_bound.bit_length()
-
         # use rejection sampling to avoid modulo bias
         while True:
             candidate = self.random_n_bit_integer(bits)
