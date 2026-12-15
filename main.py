@@ -1,13 +1,4 @@
-"""End-to-end demonstration of the Secure Communication Suite (CSE461).
-
-Showcases every module integrated through ``services/``:
-1. Key Management & Randomness (SecureRandom / HMACDRBG, KeyManager, EncryptedFileKeyStore)
-2. Hashing (SHA256Hasher, MD5Hasher)
-3. Block Ciphers (AESCipher, DESCipher, EncryptionWorker)
-4. Asymmetric Crypto & PKI / Auth (RSACipher, CertificateAuthority, AuthManager)
-5. Data in Transit (SecureProtocol, SecureServer, SecureClient)
-6. Data at Rest (SecureVault)
-"""
+"""demonstrate key management, hashing, encryption, authentication and secure services."""
 
 import json
 import os
@@ -18,7 +9,7 @@ import tempfile
 from asymmetric.rsa_cipher import RSACipher
 from auth.auth_manager import AuthManager
 from auth.cert_auth import CertificateAuthenticator
-from auth.certificates import CertificateAuthority
+from auth.certificates import CertificateAuthority, verify_certificate
 from auth.password_auth import PasswordAuthenticator
 from block_cipher.aes_cipher import AESCipher
 from block_cipher.des_cipher import DESCipher
@@ -35,12 +26,12 @@ from services.vault import SecureVault
 
 
 def _build_rng() -> tuple[SecureRandom, str]:
-    """Use QRNG when configured, or fall back to OS-CSPRNG-seeded HMAC-DRBG."""
+    """use qci entropy when configured, otherwise use os entropy."""
     if os.environ.get("QCI_API_TOKEN"):
-        return SecureRandom(), "QRNG-seeded HMAC-DRBG"
+        return SecureRandom(), "QCI QRNG (direct for RSA, SHA-256 DRBG for other draws)"
     return (
         SecureRandom(entropy_source=secrets.token_bytes),
-        "OS-CSPRNG-seeded HMAC-DRBG (set QCI_API_TOKEN for QRNG)",
+        "OS entropy (set QCI_API_TOKEN for QRNG)",
     )
 
 
@@ -66,7 +57,7 @@ def main() -> None:
             hasher=sha256,
         )
 
-        # Generate, serialize, encrypt-at-rest, and reload the server RSA keypair.
+        # generate, serialize, encrypt-at-rest, and reload the server rsa keypair.
         raw_server_kp = key_manager.generate_keypair(bits=1024)
         key_manager.store_key(
             "server-rsa",
@@ -81,7 +72,7 @@ def main() -> None:
             "persisted in EncryptedFileKeyStore, and reloaded."
         )
 
-        # Generate & rotate a 256-bit AES vault key in EncryptedFileKeyStore.
+        # generate & rotate a 256-bit aes vault key in encryptedfilekeystore.
         initial_vault_key = key_manager.generate_symmetric_key(bits=256)
         key_manager.store_key("vault-aes", initial_vault_key, "vault-passphrase")
         vault_key = key_manager.rotate_symmetric_key("vault-aes", "vault-passphrase", bits=256)
@@ -93,7 +84,7 @@ def main() -> None:
         print(f"SHA-256: {sha256.hexdigest(sample)[:32]}... (verified={sha256.verify(sample, sha256.digest(sample))})")
         print(f"MD5:     {md5.hexdigest(sample)} (verified={md5.verify(sample, md5.digest(sample))})")
 
-        des = DESCipher(key_size_bytes=16)  # 2-key 3DES-EDE in EAX mode
+        des = DESCipher(key_size_bytes=16)  # 2-key 3des-ede in eax mode
         des_key = key_manager.generate_symmetric_key(bits=128)
         d_nonce, d_ct, d_tag = des.encrypt(sample, des_key)
         assert des.decrypt(d_nonce, d_ct, d_tag, des_key) == sample
@@ -118,14 +109,16 @@ def main() -> None:
         ca = CertificateAuthority("CSE461-Demo-CA", keypair=rsa.generate_keypair(1024), rng=rng)
         bob_keys = rsa.generate_keypair(1024)
         bob_cert = ca.issue_certificate("bob", bob_keys["public_key"])
-        assert ca.verify_certificate(bob_cert)
+        verify_certificate(
+            bob_cert, ca.public_key, expected_issuer=ca.name, revoked_serials=ca.revoked_serials,
+        )
 
         pw_auth = PasswordAuthenticator(rng=rng)
         cert_auth = CertificateAuthenticator.trusting(ca, rng=rng)
         auth_manager = AuthManager(password_auth=pw_auth, cert_auth=cert_auth, rng=rng, hasher=sha256)
         auth_manager.register_user("alice", "correct-horse-battery-2026")
         auth_manager.register_certificate("bob", bob_cert)
-        print("Registered 'alice' (salted HMAC-SHA256; educational only) and 'bob' (CA-signed RSA certificate).")
+        print("Registered 'alice' (salted HMAC-SHA256) and 'bob' (CA-signed RSA certificate).")
 
         print("\n=== 4. Internet Services: Data in Transit (SecureServer & SecureClient) ===")
 
@@ -150,10 +143,10 @@ def main() -> None:
         ) as server:
             print(f"SecureServer listening on {server.host}:{server.port} (RSA-OAEP + AES-256-EAX + HMAC-SHA256).")
 
-            # Scenario A: Password login, encrypted messaging, and logout enforcement
+            # scenario a: password login, encrypted messaging, and logout enforcement
             with SecureClient(server.host, server.port, protocol=make_protocol()) as alice_client:
-                alice_token = alice_client.authenticate_password("alice", "correct-horse-battery-2026")
-                print(f"Alice logged in via password (token={alice_token[:12]}...).")
+                alice_client.authenticate_password("alice", "correct-horse-battery-2026")
+                print("Alice logged in via password.")
 
                 alice_client.send_message(b"Hello Bob, this channel is E2E encrypted!")
                 print(f"Server reply to Alice: {alice_client.receive_message().decode('utf-8')}")
@@ -165,10 +158,10 @@ def main() -> None:
                 except PermissionError as exc:
                     print(f"Post-logout message blocked as expected: {exc}")
 
-            # Scenario B: Certificate challenge-response login + session token reuse
+            # scenario b: certificate challenge-response login + session token reuse
             with SecureClient(server.host, server.port, protocol=make_protocol()) as bob_client:
                 bob_token = bob_client.authenticate_certificate("bob", bob_keys["private_key"])
-                print(f"Bob logged in via certificate challenge-response (token={bob_token[:12]}...).")
+                print("Bob logged in via certificate challenge-response.")
 
                 bob_client.send_message(b"Certificate-authenticated payload")
                 print(f"Server reply to Bob:   {bob_client.receive_message().decode('utf-8')}")
@@ -178,7 +171,7 @@ def main() -> None:
                 bob_reconnect.send_message(b"Reconnected using active session token")
                 print(f"Token reuse reply:     {bob_reconnect.receive_message().decode('utf-8')}")
 
-            # Scenario C: Unauthenticated client blocked
+            # scenario c: unauthenticated client blocked
             with SecureClient(server.host, server.port, protocol=make_protocol()) as anon_client:
                 anon_client.send_message(b"Unauthenticated probe")
                 try:
@@ -207,7 +200,7 @@ def main() -> None:
             assert handle.read() == secret_text
         print("SecureVault stored, integrity-checked, and decrypted 'launch_notes'.")
 
-        # Tamper with ciphertext on disk and confirm integrity check fails.
+        # tamper with ciphertext on disk and confirm integrity check fails.
         vault_file = os.path.join(vault_dir, "launch_notes.vault")
         with open(vault_file, "r", encoding="utf-8") as handle:
             record = json.load(handle)

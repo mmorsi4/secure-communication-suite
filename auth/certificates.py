@@ -1,15 +1,15 @@
-"""A minimal X.509-like public-key infrastructure built on the project's RSA and SHA-256.
+"""a minimal x.509-like public-key infrastructure built on the project's rsa and sha-256.
 
-A ``Certificate`` binds a subject name (user_id) to an RSA public key for a
-validity period. A ``CertificateAuthority`` (CA) vouches for that binding by
+a certificate binds a subject name (user_id) to an rsa public key for a
+validity period. a certificate authority (ca) vouches for that binding by
 signing the certificate's canonical "to-be-signed" bytes with its private key
-(SHA-256 + PKCS#1 v1.5, see ``auth.signatures``). Anyone holding the CA's
+(textbook rsa over the sha-256 digest). anyone holding the ca's
 public key can then check that a presented certificate is:
 
-* signed by the trusted CA (integrity and authenticity of the binding),
-* issued by the expected CA name,
+* signed by the trusted ca (integrity and authenticity of the binding),
+* issued by the expected ca name,
 * inside its validity window (not_before <= now <= not_after),
-* not revoked (serial number not on the CA's revocation list).
+* not revoked (serial number not on the ca's revocation list).
 """
 
 import json
@@ -18,8 +18,6 @@ from dataclasses import dataclass, replace
 from typing import Callable, Iterable, Optional
 
 from asymmetric.rsa_cipher import RSACipher
-from auth.exceptions import CertificateError
-from auth.signatures import sign_bytes, verify_bytes
 from hashing.sha256_hasher import SHA256Hasher
 from key_management.random_gen import SecureRandom
 
@@ -29,7 +27,7 @@ DEFAULT_VALIDITY_SECONDS = 365 * 24 * 3600
 
 @dataclass(frozen=True)
 class Certificate:
-    """A signed binding between a subject name and an RSA public key (n, e)."""
+    """a signed binding between a subject name and an rsa public key (n, e)."""
 
     serial: int
     subject: str
@@ -41,7 +39,7 @@ class Certificate:
     signature: int = 0
 
     def tbs_bytes(self) -> bytes:
-        """Canonical "to-be-signed" encoding: every field except the signature."""
+        """canonical "to-be-signed" encoding: every field except the signature."""
         n, e = self.public_key
         body = {
             "version": 1,
@@ -57,7 +55,7 @@ class Certificate:
         return json.dumps(body, sort_keys=True, separators=(",", ":")).encode("utf-8")
 
     def fingerprint(self, hasher: Optional[SHA256Hasher] = None) -> str:
-        """SHA-256 fingerprint of the full certificate (contents + signature)."""
+        """sha-256 fingerprint of the full certificate (contents + signature)."""
         hasher = hasher or SHA256Hasher()
         sig = self.signature.to_bytes(max(1, (self.signature.bit_length() + 7) // 8), "big")
         return hasher.hexdigest(self.tbs_bytes() + sig)
@@ -92,7 +90,7 @@ class Certificate:
                 signature=int(data["signature"], 16),
             )
         except (KeyError, TypeError, ValueError) as exc:
-            raise CertificateError("malformed certificate") from exc
+            raise ValueError("malformed certificate") from exc
 
     def to_json(self) -> str:
         return json.dumps(self.to_dict(), sort_keys=True)
@@ -102,21 +100,21 @@ class Certificate:
         try:
             return cls.from_dict(json.loads(text))
         except json.JSONDecodeError as exc:
-            raise CertificateError("malformed certificate") from exc
+            raise ValueError("malformed certificate") from exc
 
 
 def validate_public_key(public_key: tuple[int, int], min_bits: int = MIN_RSA_BITS) -> None:
-    """Reject public keys that are malformed or too small to carry a SHA-256 signature."""
+    """reject public keys that are malformed or too small to carry a sha-256 signature."""
     try:
         n, e = public_key
     except (TypeError, ValueError) as exc:
-        raise CertificateError("public key must be a (n, e) tuple") from exc
+        raise ValueError("public key must be a (n, e) tuple") from exc
     if not isinstance(n, int) or not isinstance(e, int):
-        raise CertificateError("public key components must be integers")
+        raise ValueError("public key components must be integers")
     if n.bit_length() < min_bits:
-        raise CertificateError(f"RSA modulus must be at least {min_bits} bits")
+        raise ValueError(f"RSA modulus must be at least {min_bits} bits")
     if n % 2 == 0 or e < 3 or e % 2 == 0 or e >= n:
-        raise CertificateError("invalid RSA public key")
+        raise ValueError("invalid RSA public key")
 
 
 def verify_certificate(
@@ -129,23 +127,26 @@ def verify_certificate(
     rsa: Optional[RSACipher] = None,
     hasher: Optional[SHA256Hasher] = None,
 ) -> None:
-    """Raise ``CertificateError`` explaining why `cert` is not acceptable; return None if it is."""
+    """raise a value error with the reason if the certificate is invalid."""
     validate_public_key(cert.public_key)
     if expected_issuer is not None and cert.issuer != expected_issuer:
-        raise CertificateError(f"certificate issued by {cert.issuer!r}, expected {expected_issuer!r}")
-    if not verify_bytes(cert.tbs_bytes(), cert.signature, issuer_public_key, rsa, hasher):
-        raise CertificateError("certificate signature is invalid")
+        raise ValueError(f"certificate issued by {cert.issuer!r}, expected {expected_issuer!r}")
+    if not isinstance(cert.signature, int) or isinstance(cert.signature, bool):
+        raise ValueError("certificate signature is invalid")
+    digest = (hasher or SHA256Hasher()).digest(cert.tbs_bytes())
+    if not (rsa or RSACipher()).verify(int.from_bytes(digest, "big"), cert.signature, issuer_public_key):
+        raise ValueError("certificate signature is invalid")
     now = time.time() if now is None else now
     if now < cert.not_before:
-        raise CertificateError("certificate is not yet valid")
+        raise ValueError("certificate is not yet valid")
     if now > cert.not_after:
-        raise CertificateError("certificate has expired")
+        raise ValueError("certificate has expired")
     if cert.serial in set(revoked_serials):
-        raise CertificateError("certificate has been revoked")
+        raise ValueError("certificate has been revoked")
 
 
 class CertificateAuthority:
-    """Issues, verifies and revokes certificates with its own RSA keypair."""
+    """issues and revokes certificates with its own rsa keypair."""
 
     def __init__(
         self,
@@ -169,7 +170,7 @@ class CertificateAuthority:
         self._private_key: tuple[int, ...] = tuple(keypair["private_key"])
         self._revoked: set[int] = set()
         validate_public_key(self.public_key)
-        # Self-signed root certificate: the trust anchor distributed to verifiers.
+        # self-signed root certificate: the trust anchor distributed to verifiers.
         self.certificate = self._sign(
             subject=name, public_key=self.public_key,
             validity_seconds=10 * DEFAULT_VALIDITY_SECONDS, is_ca=True,
@@ -189,7 +190,8 @@ class CertificateAuthority:
             not_after=now + int(validity_seconds),
             is_ca=is_ca,
         )
-        signature = sign_bytes(unsigned.tbs_bytes(), self._private_key, self.rsa, self.hasher)
+        digest = self.hasher.digest(unsigned.tbs_bytes())
+        signature = self.rsa.sign(int.from_bytes(digest, "big"), self._private_key)
         return replace(unsigned, signature=signature)
 
     def issue_certificate(
@@ -198,7 +200,7 @@ class CertificateAuthority:
         public_key: tuple[int, int],
         validity_seconds: int = DEFAULT_VALIDITY_SECONDS,
     ) -> Certificate:
-        """Sign a certificate binding `subject` to `public_key`."""
+        """sign a certificate binding `subject` to `public_key`."""
         if not isinstance(subject, str) or not subject.strip():
             raise ValueError("subject must be a non-empty string")
         if validity_seconds <= 0:
@@ -206,22 +208,11 @@ class CertificateAuthority:
         validate_public_key(public_key)
         return self._sign(subject, public_key, validity_seconds, is_ca=False)
 
-    def verify_certificate(self, cert: Certificate, now: Optional[float] = None) -> bool:
-        try:
-            verify_certificate(
-                cert, self.public_key, expected_issuer=self.name,
-                now=self._clock() if now is None else now,
-                revoked_serials=self._revoked, rsa=self.rsa, hasher=self.hasher,
-            )
-        except CertificateError:
-            return False
-        return True
-
     def revoke(self, cert_or_serial) -> None:
         serial = cert_or_serial.serial if isinstance(cert_or_serial, Certificate) else int(cert_or_serial)
         self._revoked.add(serial)
 
     @property
     def revoked_serials(self) -> frozenset[int]:
-        """Certificate revocation list (CRL) to publish to verifiers."""
+        """certificate revocation list (crl) to publish to verifiers."""
         return frozenset(self._revoked)

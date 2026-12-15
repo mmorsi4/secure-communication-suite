@@ -10,7 +10,7 @@ VALID_KEY_BITS = (128, 192, 256)
 
 
 class KeyManager:
-    """Handles symmetric/asymmetric key generation, key wrapping, and storage."""
+    """handles symmetric/asymmetric key generation, key wrapping, and storage."""
 
     def __init__(
         self,
@@ -25,19 +25,19 @@ class KeyManager:
         self.asymmetric_cipher = asymmetric_cipher or RSACipher(rng=self.rng)
 
     def generate_symmetric_key(self, bits: int = 256) -> bytes:
-        """Generate an AES key of 128, 192, or 256 bits."""
+        """generate an aes key of 128, 192, or 256 bits."""
         if isinstance(bits, bool) or bits not in VALID_KEY_BITS:
             raise ValueError(f"Key size must be one of {VALID_KEY_BITS} bits")
         return self.rng.random_bytes(bits // 8)
 
     def generate_keypair(self, bits: int = 2048) -> dict[str, Any]:
-        """Generate an asymmetric keypair using the configured cipher."""
+        """generate an asymmetric keypair using the configured cipher."""
         return self.asymmetric_cipher.generate_keypair(bits)
 
     def wrap_session_key(
         self, session_key: bytes, peer_public_key: tuple[int, int]
     ) -> bytes:
-        """Wrap a symmetric session key with the peer's RSA public key."""
+        """wrap a symmetric session key with the peer's rsa public key."""
         if not isinstance(session_key, (bytes, bytearray)) or not (1 <= len(session_key) <= 255):
             raise ValueError("session_key must be 1..255 bytes")
 
@@ -57,7 +57,7 @@ class KeyManager:
     def unwrap_session_key(
         self, wrapped_key: bytes, private_key: tuple[int, ...]
     ) -> bytes:
-        """Unwrap a session key using our RSA private key."""
+        """unwrap a session key using our rsa private key."""
         n = private_key[0]
         k = (n.bit_length() + 7) // 8
         if len(wrapped_key) != k:
@@ -67,7 +67,7 @@ class KeyManager:
         if not (0 <= c_int < n):
             raise ValueError("Failed to unwrap session key")
 
-        # RSACipher.generate_keypair returns (n, d, p, q), but decrypt expects (n, d)
+        # rsacipher.generate_keypair returns (n, d, p, q), but decrypt expects (n, d)
         m_int = self.asymmetric_cipher.decrypt(c_int, private_key[:2])
         raw = m_int.to_bytes((m_int.bit_length() + 7) // 8, "big")
 
@@ -76,19 +76,19 @@ class KeyManager:
         return raw[18:]
 
     def store_key(self, key_id: str, key_data: bytes, passphrase: str) -> None:
-        """Save key_data to the configured key store."""
+        """save key_data to the configured key store."""
         if self.key_store is None:
             raise RuntimeError("No KeyStore configured on this KeyManager.")
         self.key_store.save_key(key_id, key_data, passphrase)
 
     def load_key(self, key_id: str, passphrase: str) -> bytes:
-        """Load and decrypt key_id from the configured key store."""
+        """load and decrypt key_id from the configured key store."""
         if self.key_store is None:
             raise RuntimeError("No KeyStore configured on this KeyManager.")
         return self.key_store.load_key(key_id, passphrase)
 
     def delete_key(self, key_id: str) -> None:
-        """Delete key_id from the configured key store."""
+        """delete key_id from the configured key store."""
         if self.key_store is None:
             raise RuntimeError("No KeyStore configured on this KeyManager.")
         self.key_store.delete_key(key_id)
@@ -96,14 +96,14 @@ class KeyManager:
     def rotate_symmetric_key(
         self, key_id: str, passphrase: str, bits: int = 256
     ) -> bytes:
-        """Generate a new symmetric key and replace the stored one under key_id."""
+        """generate a new symmetric key and replace the stored one under key_id."""
         new_key = self.generate_symmetric_key(bits=bits)
         self.store_key(key_id, new_key, passphrase)
         return new_key
 
     @staticmethod
     def serialize_keypair(keypair: dict[str, Any]) -> bytes:
-        """Serialize an RSA keypair dict into JSON bytes."""
+        """serialize an rsa keypair dict into json bytes."""
         payload = {
             "public_key": [hex(v) for v in keypair["public_key"]],
             "private_key": [hex(v) for v in keypair["private_key"]],
@@ -112,7 +112,7 @@ class KeyManager:
 
     @staticmethod
     def deserialize_keypair(data: bytes) -> dict[str, Any]:
-        """Deserialize JSON bytes back into an RSA keypair dict."""
+        """deserialize json bytes back into an rsa keypair dict."""
         payload = json.loads(data.decode("utf-8"))
         return {
             "public_key": tuple(int(v, 16) for v in payload["public_key"]),

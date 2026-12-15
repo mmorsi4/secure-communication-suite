@@ -1,7 +1,9 @@
-"""Unit tests for SecureRandom and RSACipher."""
+"""unit tests for random number generation and rsa."""
 
 import math
+import secrets
 import unittest
+from unittest.mock import patch
 
 from asymmetric.rsa_cipher import DEFAULT_PUBLIC_EXPONENT, RSACipher
 from key_management.random_gen import SecureRandom
@@ -9,7 +11,7 @@ from key_management.random_gen import SecureRandom
 
 class TestRandomAndPrimality(unittest.TestCase):
     def setUp(self) -> None:
-        self.rng = SecureRandom()
+        self.rng = SecureRandom(entropy_source=secrets.token_bytes)
         self.rsa = RSACipher(rng=self.rng)
 
     def test_random_n_bit_integer(self):
@@ -35,6 +37,15 @@ class TestRandomAndPrimality(unittest.TestCase):
         for c in (4, 6, 9, 15, 21, 561, 1105, 1729, 2**61 + 1):
             self.assertFalse(self.rsa.is_probable_prime(c))
 
+    def test_prime_and_witnesses_use_batched_trng(self):
+        rng = SecureRandom()
+        rsa = RSACipher(rng=rng)
+        with patch.object(rng, "trng", side_effect=lambda n: bytes([101]) + bytes(n - 1)) as trng, \
+             patch.object(rng, "random_bytes", side_effect=AssertionError("unexpected DRBG draw")):
+            self.assertEqual(rsa.generate_prime(7), 101)
+            self.assertTrue(rsa.is_probable_prime(101))
+            trng.assert_called_once()
+
     def test_generate_prime(self):
         for bits in (16, 64, 256):
             p = self.rsa.generate_prime(bits)
@@ -48,7 +59,7 @@ class TestRandomAndPrimality(unittest.TestCase):
 
 class TestRSAKeyGeneration(unittest.TestCase):
     def setUp(self) -> None:
-        self.rsa = RSACipher(rng=SecureRandom())
+        self.rsa = RSACipher(rng=SecureRandom(entropy_source=secrets.token_bytes))
 
     def _verify_keypair(self, bits: int):
         key = self.rsa.generate_keypair(bits)
@@ -75,7 +86,7 @@ class TestRSAKeyGeneration(unittest.TestCase):
             c = self.rsa.encrypt(m, (n, e))
             self.assertEqual(self.rsa.decrypt(c, (n, d)), m)
 
-        raw = b"Educational RSA test message"
+        raw = b"RSA test message"
         m_int = int.from_bytes(raw, "big")
         self.assertLess(m_int, n)
         c_int = self.rsa.encrypt(m_int, (n, e))

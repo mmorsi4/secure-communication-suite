@@ -14,9 +14,9 @@ KDF_ALGORITHM = "hmac_sha256_salt"
 
 
 class EncryptedFileKeyStore(KeyStore):
-    """Educational key store using salted HMAC-SHA256 and AES-256-EAX.
+    """key store using salted hmac-sha256 and aes-256-eax.
 
-    The one-shot HMAC is not suitable for deriving keys from real passphrases.
+    the one-shot hmac is not suitable for deriving keys from real passphrases.
     """
 
     def __init__(
@@ -35,7 +35,7 @@ class EncryptedFileKeyStore(KeyStore):
         return Path(self.storage_dir) / f"{key_id}.key.json"
 
     def save_key(self, key_id: str, key_data: bytes, passphrase: str) -> None:
-        """Encrypt and save key_data under key_id."""
+        """encrypt and save key_data under key_id."""
         if not isinstance(key_data, (bytes, bytearray)):
             raise TypeError("key_data must be bytes")
         if not isinstance(passphrase, str) or not passphrase:
@@ -58,7 +58,7 @@ class EncryptedFileKeyStore(KeyStore):
         path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
 
     def load_key(self, key_id: str, passphrase: str) -> bytes:
-        """Load and decrypt key_data for key_id."""
+        """load and decrypt key_data for key_id."""
         if not isinstance(passphrase, str) or not passphrase:
             raise ValueError("passphrase must be a non-empty string")
 
@@ -87,7 +87,7 @@ class EncryptedFileKeyStore(KeyStore):
         return self._cipher.decrypt(nonce, ciphertext, tag, kek)
 
     def delete_key(self, key_id: str) -> None:
-        """Delete the stored key file for key_id."""
+        """delete the stored key file for key_id."""
         path = self._key_path(key_id)
         if not path.is_file():
             raise FileNotFoundError(f"Key not found: {key_id}")

@@ -1,7 +1,6 @@
-"""Unit and integration tests for services/ (protocol, vault, server, client)."""
+"""unit and integration tests for services/ (protocol, vault, server, client)."""
 
 import json
-import logging
 import os
 import secrets
 import tempfile
@@ -22,15 +21,7 @@ from services.protocol import SecureProtocol
 from services.server import SecureServer
 from services.vault import SecureVault
 
-def setUpModule() -> None:
-    logging.disable(logging.CRITICAL)
-
-
-def tearDownModule() -> None:
-    logging.disable(logging.NOTSET)
-
-
-# Use the real HMAC-DRBG-backed SecureRandom seeded via OS CSPRNG so tests stay offline.
+# use the real hmac-drbg-backed securerandom seeded via os csprng so tests stay offline.
 RNG = SecureRandom(entropy_source=secrets.token_bytes)
 RSA = RSACipher(rng=RNG)
 KEY_MANAGER = KeyManager(rng=RNG, asymmetric_cipher=RSA)
@@ -87,19 +78,19 @@ class TestSecureProtocol(unittest.TestCase):
         _, key = proto.create_handshake(SERVER_KEYPAIR["public_key"])
         packet = proto.pack_message(b"confidential payload", key)
 
-        # Flip a byte in the ciphertext/body
+        # flip a byte in the ciphertext/body
         tampered_body = bytearray(packet)
         tampered_body[10] ^= 0xFF
         with self.assertRaises(ValueError):
             proto.unpack_message(bytes(tampered_body), key)
 
-        # Flip a byte in the trailing SHA-256 HMAC
+        # flip a byte in the trailing sha-256 hmac
         tampered_mac = bytearray(packet)
         tampered_mac[-1] ^= 0xFF
         with self.assertRaises(ValueError):
             proto.unpack_message(bytes(tampered_mac), key)
 
-        # Wrong key
+        # wrong key
         wrong_key = KEY_MANAGER.generate_symmetric_key(128)
         with self.assertRaises(ValueError):
             proto.unpack_message(packet, wrong_key)
@@ -130,7 +121,7 @@ class TestSecureVault(unittest.TestCase):
             self.assertTrue(vault.item_exists("my_secret"))
             self.assertEqual(vault.list_items(), ["my_secret"])
 
-            # Stored file must not leak plaintext or plaintext hash.
+            # stored file must not leak plaintext or plaintext hash.
             vault_file = os.path.join(tmp, "vault", "my_secret.vault")
             with open(vault_file, "r", encoding="utf-8") as handle:
                 raw_disk = handle.read()
@@ -153,7 +144,7 @@ class TestSecureVault(unittest.TestCase):
             with self.assertRaises(ValueError):
                 vault.retrieve_bytes("item1", KEY_MANAGER.generate_symmetric_key(128))
 
-            # Tamper with ciphertext on disk
+            # tamper with ciphertext on disk
             path = os.path.join(tmp, "item1.vault")
             with open(path, "r", encoding="utf-8") as handle:
                 record = json.load(handle)
@@ -165,7 +156,7 @@ class TestSecureVault(unittest.TestCase):
             with self.assertRaises(ValueError):
                 vault.retrieve_bytes("item1", key)
 
-            # Reject path traversal item names
+            # reject path traversal item names
             for bad_name in ("../evil", "dir/file", "dir\\file", ".hidden", ""):
                 with self.assertRaises(ValueError):
                     vault.store_bytes(b"x", bad_name, key)
@@ -199,7 +190,7 @@ class TestSecureServerAndClient(unittest.TestCase):
                 client.send_message(b"hello secure world")
                 self.assertEqual(client.receive_message(), b"alice:HELLO SECURE WORLD")
 
-                # Logout revokes session and blocks further data messages
+                # logout revokes session and blocks further data messages
                 client.logout()
                 self.assertIsNone(auth.validate_session(token))
                 client.send_message(b"after logout")
@@ -213,12 +204,12 @@ class TestSecureServerAndClient(unittest.TestCase):
         with self._make_server(auth_manager=auth) as server:
             client_proto = SecureProtocol(key_manager=KEY_MANAGER)
             with SecureClient("127.0.0.1", server.port, client_proto) as client:
-                # Sending data before authentication must be rejected
+                # sending data before authentication must be rejected
                 client.send_message(b"unauthorized")
                 with self.assertRaises(PermissionError):
                     client.receive_message()
 
-                # Wrong password must be rejected
+                # wrong password must be rejected
                 with self.assertRaises(PermissionError):
                     client.authenticate_password("alice", "wrong-password")
 
@@ -233,7 +224,7 @@ class TestSecureServerAndClient(unittest.TestCase):
                 client.send_message(b"cert payload")
                 self.assertEqual(client.receive_message(), b"cert payload")
 
-            # New client reconnects using the active session token
+            # new client reconnects using the active session token
             client2 = SecureClient(
                 "127.0.0.1", server.port, SecureProtocol(key_manager=KEY_MANAGER)
             )
@@ -242,7 +233,7 @@ class TestSecureServerAndClient(unittest.TestCase):
                 client2.send_message(b"token payload")
                 self.assertEqual(client2.receive_message(), b"token payload")
 
-                # Revoking all sessions takes effect immediately on the open connection
+                # revoking all sessions takes effect immediately on the open connection
                 auth.logout_all("alice")
                 client2.send_message(b"revoked payload")
                 with self.assertRaises(PermissionError):

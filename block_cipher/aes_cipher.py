@@ -1,21 +1,21 @@
-"""AES (Advanced Encryption Standard) implemented from scratch.
+"""aes (advanced encryption standard) implemented from scratch.
 
-Follows Stallings, *Cryptography and Network Security* 8e:
+follows stallings, *cryptography and network security* 8e:
 
-The block cipher is wrapped in EAX mode (see block_cipher/modes.py).
+the block cipher is wrapped in eax mode (see block_cipher/modes.py).
 """
 
 from block_cipher.modes import eax_decrypt, eax_encrypt
 from interfaces import BlockCipher
 
-BLOCK_SIZE = 16  # AES block = 128 bits = 16 bytes (4x4 byte state)
+BLOCK_SIZE = 16  # aes block = 128 bits = 16 bytes (4x4 byte state)
 
 
 # ---------------------------------------------------------------------------
-# GF(2^8) arithmetic 
+# gf(2^8) arithmetic
 # ---------------------------------------------------------------------------
 def xtime(a: int) -> int:
-    """Multiply by x ({02}) in GF(2^8): shift left, XOR 0x1B if bit 7 was set."""
+    """multiply by x ({02}) in gf(2^8): shift left, xor 0x1b if bit 7 was set."""
     a <<= 1
     if a & 0x100:
         a ^= 0x11B  # reduce by m(x) = x^8 + x^4 + x^3 + x + 1
@@ -23,7 +23,7 @@ def xtime(a: int) -> int:
 
 
 def gf_mul(a: int, b: int) -> int:
-    """Multiply two bytes in GF(2^8) by repeated xtime (shift-and-add)."""
+    """multiply two bytes in gf(2^8) by repeated xtime (shift-and-add)."""
     result = 0
     while b:
         if b & 1:
@@ -34,7 +34,7 @@ def gf_mul(a: int, b: int) -> int:
 
 
 def gf_inverse(a: int) -> int:
-    """Multiplicative inverse in GF(2^8); {00} maps to {00} (as in the AES S-box)."""
+    """multiplicative inverse in gf(2^8); {00} maps to {00} (as in the aes s-box)."""
     if a == 0:
         return 0
     # a^(2^8 - 2) = a^254 = a^-1, since the multiplicative group has order 255
@@ -48,9 +48,9 @@ def gf_inverse(a: int) -> int:
 
 
 # ---------------------------------------------------------------------------
-# S-box construction 
-#   1. Take the multiplicative inverse in GF(2^8)
-#   2. Apply the affine transformation:
+# s-box construction
+#   1. take the multiplicative inverse in gf(2^8)
+#   2. apply the affine transformation:
 #      b'_i = b_i ^ b_(i+4) ^ b_(i+5) ^ b_(i+6) ^ b_(i+7) ^ c_i,  c = {63}
 # ---------------------------------------------------------------------------
 def _build_sboxes() -> tuple[list[int], list[int]]:
@@ -71,16 +71,16 @@ def _build_sboxes() -> tuple[list[int], list[int]]:
 
 S_BOX, INV_S_BOX = _build_sboxes()
 
-# Round constants RC[j] = x^(j-1) in GF(2^8): 01 02 04 08 10 20 40 80 1B 36 ...
+# round constants rc[j] = x^(j-1) in gf(2^8): 01 02 04 08 10 20 40 80 1b 36 ...
 RCON = [0x01]
 for _ in range(13):
     RCON.append(xtime(RCON[-1]))
 
-ROUNDS = {16: 10, 24: 12, 32: 14}  # key length (bytes) -> number of rounds Nr
+ROUNDS = {16: 10, 24: 12, 32: 14}  # key length (bytes) -> number of rounds nr
 
 
 # ---------------------------------------------------------------------------
-# The state is a 4x4 byte matrix filled COLUMN by column:
+# the state is a 4x4 byte matrix filled column by column:
 #   state[r][c] = block[r + 4c]
 # ---------------------------------------------------------------------------
 def bytes_to_state(block: bytes) -> list[list[int]]:
@@ -92,7 +92,7 @@ def state_to_bytes(state: list[list[int]]) -> bytes:
 
 
 # ---------------------------------------------------------------------------
-# Round transformations and their inverses  
+# round transformations and their inverses
 # ---------------------------------------------------------------------------
 def sub_bytes(state):
     return [[S_BOX[b] for b in row] for row in state]
@@ -103,16 +103,16 @@ def inv_sub_bytes(state):
 
 
 def shift_rows(state):
-    """Row r is rotated LEFT by r bytes."""
+    """row r is rotated left by r bytes."""
     return [row[r:] + row[:r] for r, row in enumerate(state)]
 
 
 def inv_shift_rows(state):
-    """Row r is rotated RIGHT by r bytes."""
+    """row r is rotated right by r bytes."""
     return [row[-r:] + row[:-r] if r else row[:] for r, row in enumerate(state)]
 
 
-# MixColumns matrix and its inverse (each column is multiplied in GF(2^8))
+# mixcolumns matrix and its inverse (each column is multiplied in gf(2^8))
 MIX_MATRIX = [[0x02, 0x03, 0x01, 0x01],
               [0x01, 0x02, 0x03, 0x01],
               [0x01, 0x01, 0x02, 0x03],
@@ -144,15 +144,15 @@ def inv_mix_columns(state):
 
 
 def add_round_key(state, round_key_words):
-    """XOR the state with 4 words of the expanded key (word c -> column c)."""
+    """xor the state with 4 words of the expanded key (word c -> column c)."""
     return [[state[r][c] ^ round_key_words[c][r] for c in range(4)] for r in range(4)]
 
 
 # ---------------------------------------------------------------------------
-# Key expansion  
-#   w[i] = w[i-Nk] XOR temp, where
-#   temp = g(w[i-1])            if i mod Nk == 0   (g = SubWord(RotWord(.)) XOR Rcon)
-#   temp = SubWord(w[i-1])      if Nk == 8 and i mod Nk == 4   (AES-256 only)
+# key expansion
+#   w[i] = w[i-nk] xor temp, where
+#   temp = g(w[i-1])            if i mod nk == 0   (g = subword(rotword(.)) xor rcon)
+#   temp = subword(w[i-1])      if nk == 8 and i mod nk == 4   (aes-256 only)
 #   temp = w[i-1]               otherwise
 # ---------------------------------------------------------------------------
 def rot_word(word: list[int]) -> list[int]:
@@ -179,24 +179,24 @@ def key_expansion(key: bytes) -> list[list[int]]:
 
 
 # ---------------------------------------------------------------------------
-# Single-block encryption / decryption 
+# single-block encryption / decryption
 # ---------------------------------------------------------------------------
 def encrypt_block(block: bytes, words: list[list[int]]) -> bytes:
     nr = len(words) // 4 - 1
-    state = add_round_key(bytes_to_state(block), words[0:4])     # initial AddRoundKey
-    for rnd in range(1, nr):                                      # rounds 1 .. Nr-1
+    state = add_round_key(bytes_to_state(block), words[0:4])     # initial addroundkey
+    for rnd in range(1, nr):                                      # rounds 1 .. nr-1
         state = sub_bytes(state)
         state = shift_rows(state)
         state = mix_columns(state)
         state = add_round_key(state, words[4 * rnd:4 * rnd + 4])
-    state = sub_bytes(state)                                      # final round: no MixColumns
+    state = sub_bytes(state)                                      # final round: no mixcolumns
     state = shift_rows(state)
     state = add_round_key(state, words[4 * nr:4 * nr + 4])
     return state_to_bytes(state)
 
 
 def decrypt_block(block: bytes, words: list[list[int]]) -> bytes:
-    """Inverse cipher: round keys in reverse order, inverse transformations."""
+    """inverse cipher: round keys in reverse order, inverse transformations."""
     nr = len(words) // 4 - 1
     state = add_round_key(bytes_to_state(block), words[4 * nr:4 * nr + 4])
     for rnd in range(nr - 1, 0, -1):
@@ -211,7 +211,7 @@ def decrypt_block(block: bytes, words: list[list[int]]) -> bytes:
 
 
 class AESCipher(BlockCipher):
-    """Symmetric authenticated encryption using AES-128/192/256 in EAX mode."""
+    """symmetric authenticated encryption using aes-128/192/256 in eax mode."""
 
     def __init__(self, key_size_bytes: int = 16) -> None:
         if key_size_bytes not in (16, 24, 32):
@@ -219,7 +219,7 @@ class AESCipher(BlockCipher):
         self.key_size_bytes = key_size_bytes
 
     def _encryptor(self, key: bytes):
-        """Expand the key once and return a function that encrypts one 16-byte block."""
+        """expand the key once and return a function that encrypts one 16-byte block."""
         if len(key) != self.key_size_bytes:
             raise ValueError(f"Key must be {self.key_size_bytes} bytes for this AESCipher")
         words = key_expansion(key)

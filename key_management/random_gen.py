@@ -12,7 +12,7 @@ QCI_MAX_SAMPLES_PER_REQUEST = 1_000_000
 
 
 class SecureRandom:
-    """Generates random bytes and integers from a SHA-256 counter DRBG seeded by QCI QRNG."""
+    """generates random bytes and integers from a sha-256 counter drbg seeded by qci qrng."""
 
     def __init__(
         self,
@@ -85,13 +85,19 @@ class SecureRandom:
         return self._parse_qrng_bytes(response.json(), num_bytes)
 
     def trng(self, num_bytes: int) -> bytes:
-        """Fetch true quantum random bytes from the QCI QRNG API."""
+        """fetch raw bytes from the injected entropy source or the qci qrng api."""
         if isinstance(num_bytes, bool) or not isinstance(num_bytes, int):
             raise TypeError("num_bytes must be an integer")
         if num_bytes < 0:
             raise ValueError("num_bytes must be non-negative")
         if num_bytes == 0:
             return b""
+
+        if self._entropy_source is not None:
+            data = self._entropy_source(num_bytes)
+            if len(data) != num_bytes:
+                raise ValueError("entropy source returned an unexpected number of bytes")
+            return data
 
         chunks: list[bytes] = []
         remaining = num_bytes
@@ -102,7 +108,7 @@ class SecureRandom:
         return b"".join(chunks)
 
     def random_bytes(self, length: int) -> bytes:
-        """Return random bytes expanded locally from a 32-byte seed."""
+        """return random bytes expanded locally from a 32-byte seed."""
         if isinstance(length, bool) or not isinstance(length, int):
             raise TypeError("length must be an integer")
         if length < 0:
@@ -111,8 +117,7 @@ class SecureRandom:
             return b""
 
         if self._seed is None:
-            source = self._entropy_source or self.trng
-            self._seed = bytes(source(32))
+            self._seed = bytes(self.trng(32))
         out = bytearray()
         while len(out) < length:
             out.extend(hashlib.sha256(self._seed + self._counter.to_bytes(8, "big")).digest())
@@ -120,7 +125,7 @@ class SecureRandom:
         return bytes(out[:length])
 
     def random_below(self, upper_bound: int) -> int:
-        """Return an unbiased random integer in [0, upper_bound)."""
+        """return an unbiased random integer in [0, upper_bound)."""
         if upper_bound <= 0:
             raise ValueError("upper_bound must be positive")
         if upper_bound == 1:
@@ -134,7 +139,7 @@ class SecureRandom:
                 return candidate
 
     def random_int_range(self, min_val: int, max_val: int) -> int:
-        """Return a random integer in [min_val, max_val] inclusive."""
+        """return a random integer in [min_val, max_val] inclusive."""
         if min_val > max_val:
             raise ValueError("min_val must be <= max_val")
         return self.random_below(max_val - min_val + 1) + min_val
@@ -142,7 +147,7 @@ class SecureRandom:
     def random_n_bit_integer(
         self, bits: int, exact_bit_length: bool = False, odd: bool = False
     ) -> int:
-        """Return a random integer with the requested bit length."""
+        """return a random integer with the requested bit length."""
         if bits < 1:
             raise ValueError("bits must be at least 1")
 

@@ -1,4 +1,5 @@
 import math
+from threading import Lock
 from typing import Optional
 from interfaces import AsymmetricCipher
 from key_management.random_gen import SecureRandom
@@ -11,14 +12,33 @@ SMALL_PRIMES = (
 )
 
 
+class _RSAEntropy(SecureRandom):
+    """sample integers with batched, unexpanded trng bytes."""
+
+    def __init__(self, source: SecureRandom) -> None:
+        super().__init__()
+        self._source = source
+        self._buffer = bytearray()
+        self._lock = Lock()
+
+    def random_bytes(self, length: int) -> bytes:
+        with self._lock:
+            if len(self._buffer) < length:
+                self._buffer.extend(self._source.trng(max(8192, length)))
+            result = bytes(self._buffer[:length])
+            del self._buffer[:length]
+            return result
+
+
 class RSACipher(AsymmetricCipher):
-    """RSA cryptosystem using an injected SecureRandom instance for prime generation."""
+    """rsa cryptosystem using an injected random source for prime generation."""
 
     def __init__(self, rng: Optional[SecureRandom] = None) -> None:
         self.rng = rng or SecureRandom()
+        self._entropy = _RSAEntropy(self.rng)
 
     def is_probable_prime(self, n: int, rounds: int = 40) -> bool:
-        """Test whether n is probably prime using the Miller-Rabin primality test."""
+        """test whether n is probably prime using the miller-rabin primality test."""
         if n < 2:
             return False
         if rounds < 1:
@@ -37,7 +57,7 @@ class RSACipher(AsymmetricCipher):
             s += 1
 
         for _ in range(rounds):
-            a = self.rng.random_int_range(2, n - 2)
+            a = self._entropy.random_int_range(2, n - 2)
             x = pow(a, d, n)
             if x == 1 or x == n - 1:
                 continue
@@ -52,17 +72,17 @@ class RSACipher(AsymmetricCipher):
         return True
 
     def generate_prime(self, bits: int) -> int:
-        """Generate a probable prime with the requested bit length."""
+        """generate a probable prime with the requested bit length."""
         if bits < 2:
             raise ValueError("bits must be at least 2 to generate a prime")
 
         while True:
-            candidate = self.rng.random_n_bit_integer(bits, exact_bit_length=True, odd=True)
+            candidate = self._entropy.random_n_bit_integer(bits, exact_bit_length=True, odd=True)
             if self.is_probable_prime(candidate):
                 return candidate
 
     def generate_keypair(self, bits: int = 2048) -> dict:
-        """Generate an educational RSA keypair of the requested modulus bit length."""
+        """generate an rsa keypair of the requested modulus bit length."""
         if bits < 18:
             raise ValueError("bits must be at least 18 for e = 65537")
 
@@ -91,28 +111,28 @@ class RSACipher(AsymmetricCipher):
             }
 
     def encrypt(self, plaintext: int, public_key: tuple[int, int]) -> int:
-        """Encrypt an integer message using textbook modular exponentiation (educational)."""
+        """encrypt an integer message using textbook modular exponentiation."""
         n, e = public_key
         if not (0 <= plaintext < n):
             raise ValueError("plaintext integer must satisfy 0 <= plaintext < n")
         return pow(plaintext, e, n)
 
     def decrypt(self, ciphertext: int, private_key: tuple[int, int]) -> int:
-        """Decrypt an integer ciphertext using textbook modular exponentiation (educational)."""
+        """decrypt an integer ciphertext using textbook modular exponentiation."""
         n, d = private_key
         if not (0 <= ciphertext < n):
             raise ValueError("ciphertext integer must satisfy 0 <= ciphertext < n")
         return pow(ciphertext, d, n)
 
     def sign(self, message_digest: int, private_key: tuple[int, ...]) -> int:
-        """Sign an integer digest with the private key using textbook RSA."""
+        """sign an integer digest with the private key using textbook rsa."""
         n, d = private_key[:2]
         if not (0 <= message_digest < n):
             raise ValueError("message_digest must satisfy 0 <= message_digest < n")
         return pow(message_digest, d, n)
 
     def verify(self, message_digest: int, signature: int, public_key: tuple[int, int]) -> bool:
-        """Verify an RSA signature with the public key using textbook RSA."""
+        """verify an rsa signature with the public key using textbook rsa."""
         n, e = public_key
         if not (0 <= message_digest < n) or not (0 <= signature < n):
             return False

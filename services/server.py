@@ -1,7 +1,6 @@
-"""Authenticated, encrypted TCP server built on ``SecureProtocol`` and ``AuthManager``."""
+"""authenticated, encrypted tcp server."""
 
 import json
-import logging
 import socket
 import threading
 from typing import Callable, Optional
@@ -17,13 +16,11 @@ from .protocol import (
     send_frame,
 )
 
-logger = logging.getLogger(__name__)
-
 MessageHandler = Callable[[str, bytes], Optional[bytes]]
 
 
 class SecureServer:
-    """TCP server that authenticates clients and exchanges encrypted messages."""
+    """tcp server that authenticates clients and exchanges encrypted messages."""
 
     def __init__(
         self,
@@ -69,7 +66,7 @@ class SecureServer:
         return self._socket is not None and not self._stop_event.is_set()
 
     def start(self, blocking: bool = False) -> None:
-        """Bind socket and listen for incoming secure client connections."""
+        """bind socket and listen for incoming secure client connections."""
         if self._socket is not None:
             return
 
@@ -93,7 +90,7 @@ class SecureServer:
             self._accept_thread.start()
 
     def stop(self) -> None:
-        """Gracefully shut down the server."""
+        """gracefully shut down the server."""
         self._stop_event.set()
         srv = self._socket
         self._socket = None
@@ -284,8 +281,8 @@ class SecureServer:
                         self._send_encrypted(conn, session_key, MSG_DATA, response)
                 else:
                     raise ValueError(f"unsupported message type: {msg_type}")
-        except (ConnectionError, OSError, ValueError, json.JSONDecodeError) as exc:
-            logger.debug("client connection ended: %s", exc)
+        except (OSError, ValueError):
+            return
         finally:
             with self._lock:
                 self._client_sockets.discard(conn)

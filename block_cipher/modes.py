@@ -1,12 +1,12 @@
-"""Modes of operation shared by AES and DES/3DES.
+"""modes of operation shared by aes and des/3des.
 
-Each function takes `encrypt_block`, a function that encrypts ONE block with the
-cipher's key, and `size`, the block size in bytes (AES: 16 bytes, DES/3DES: 8 bytes), so the same code
+each function takes `encrypt_block`, a function that encrypts one block with the
+cipher's key, and `size`, the block size in bytes (aes: 16 bytes, des/3des: 8 bytes), so the same code
 works for both ciphers.
 
-  - CTR mode: confidentiality
-  - CMAC/OMAC: integrity tag
-  - EAX = CTR + OMAC: returns (nonce, ciphertext, tag)
+  - ctr mode: confidentiality
+  - cmac/omac: integrity tag
+  - eax = ctr + omac: returns (nonce, ciphertext, tag)
 """
 
 import hmac
@@ -15,8 +15,8 @@ from typing import Callable
 
 EncryptBlock = Callable[[bytes], bytes]
 
-# CMAC constant R_b for each block size (from the GF(2^n) reduction polynomial)
-_RB = {8: 0x1B, 16: 0x87}  # 64-bit blocks (DES) / 128-bit blocks (AES)
+# cmac constant r_b for each block size (from the gf(2^n) reduction polynomial)
+_RB = {8: 0x1B, 16: 0x87}  # 64-bit blocks (des) / 128-bit blocks (aes)
 
 
 def xor_bytes(a: bytes, b: bytes) -> bytes:
@@ -24,7 +24,7 @@ def xor_bytes(a: bytes, b: bytes) -> bytes:
 
 
 def double(block: bytes) -> bytes:
-    """Multiply by x in GF(2^n), n = block size in bits (CMAC subkey derivation)."""
+    """multiply by x in gf(2^n), n = block size in bits (cmac subkey derivation)."""
     n_bits = len(block) * 8
     value = int.from_bytes(block, "big") << 1
     if value >> n_bits:
@@ -33,7 +33,7 @@ def double(block: bytes) -> bytes:
 
 
 def ctr_mode(data: bytes, initial_counter: bytes, encrypt_block: EncryptBlock) -> bytes:
-    """CTR: C_j = P_j XOR E(K, counter_j); the same function encrypts and decrypts."""
+    """ctr: c_j = p_j xor e(k, counter_j); the same function encrypts and decrypts."""
     size = len(initial_counter)
     counter = int.from_bytes(initial_counter, "big")
     out = bytearray()
@@ -45,7 +45,7 @@ def ctr_mode(data: bytes, initial_counter: bytes, encrypt_block: EncryptBlock) -
 
 
 def cmac(data: bytes, encrypt_block: EncryptBlock, size: int) -> bytes:
-    """CMAC: CBC-MAC (IV = 0) with the last block XORed with subkey K1 (full) or K2 (padded)."""
+    """cmac: cbc-mac (iv = 0) with the last block xored with subkey k1 (full) or k2 (padded)."""
     k1 = double(encrypt_block(bytes(size)))
     k2 = double(k1)
     if data and len(data) % size == 0:
@@ -57,17 +57,17 @@ def cmac(data: bytes, encrypt_block: EncryptBlock, size: int) -> bytes:
         data = data[:len(data) - len(tail)]
     x = bytes(size)
     for i in range(0, len(data), size):
-        x = encrypt_block(xor_bytes(x, data[i:i + size]))   # CBC chaining
+        x = encrypt_block(xor_bytes(x, data[i:i + size]))   # cbc chaining
     return encrypt_block(xor_bytes(x, last))
 
 
 def omac(t: int, data: bytes, encrypt_block: EncryptBlock, size: int) -> bytes:
-    """OMAC^t_K(M) = CMAC_K([t]_n || M): tweaks 0 (nonce), 1 (header), 2 (ciphertext)."""
+    """omac^t_k(m) = cmac_k([t]_n || m): tweaks 0 (nonce), 1 (header), 2 (ciphertext)."""
     return cmac(t.to_bytes(size, "big") + data, encrypt_block, size)
 
 
 def eax_encrypt(plaintext: bytes, encrypt_block: EncryptBlock, size: int) -> tuple[bytes, bytes, bytes]:
-    """EAX encryption with a fresh random nonce. Returns (nonce, ciphertext, tag)."""
+    """eax encryption with a fresh random nonce. returns (nonce, ciphertext, tag)."""
     nonce = secrets.token_bytes(size)                 # never reuse a nonce with the same key
     n = omac(0, nonce, encrypt_block, size)
     h = omac(1, b"", encrypt_block, size)             # no associated header data
@@ -78,7 +78,7 @@ def eax_encrypt(plaintext: bytes, encrypt_block: EncryptBlock, size: int) -> tup
 
 def eax_decrypt(nonce: bytes, ciphertext: bytes, tag: bytes,
                 encrypt_block: EncryptBlock, size: int) -> bytes:
-    """Verify the tag, then decrypt. Raises ValueError if the data was tampered with."""
+    """verify the tag, then decrypt. raises a value error if the data was tampered with."""
     n = omac(0, nonce, encrypt_block, size)
     h = omac(1, b"", encrypt_block, size)
     expected_tag = xor_bytes(xor_bytes(n, h), omac(2, ciphertext, encrypt_block, size))

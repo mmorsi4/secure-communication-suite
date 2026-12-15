@@ -1,18 +1,18 @@
-"""Password authentication with one-shot salted HMAC-SHA256 hashes.
+"""password authentication with one-shot salted hmac-sha256 hashes.
 
-What is stored per user is never the password, only an encoded record
+what is stored per user is never the password, only an encoded record
 
     hmac_sha256_salt$<salt hex>$<hash hex>
 
-so a stolen user table does not reveal passwords. Each user gets a fresh
-16-byte random salt from ``SecureRandom``, so identical passwords hash
-differently. This one-shot HMAC is fast to guess offline and is not suitable
+so a stolen user table does not reveal passwords. each user gets a fresh
+16-byte random salt from the random generator, so identical passwords hash
+differently. this one-shot hmac is fast to guess offline and is not suitable
 for real password storage.
 
-Defences against online attacks:
+defences against online attacks:
 
 * constant-time comparison of hashes (``hmac.compare_digest``);
-* a dummy HMAC for unknown users, so response time does not reveal
+* a dummy hmac for unknown users, so response time does not reveal
   which user_ids exist;
 * account lockout after ``max_failed_attempts`` consecutive failures;
 * a password policy (minimum length, not containing the user_id).
@@ -20,19 +20,15 @@ Defences against online attacks:
 
 import hmac
 import json
-import logging
 import threading
 import time
 import unicodedata
 from dataclasses import dataclass
 from typing import Callable, Optional
 
-from auth.exceptions import UnknownUserError, UserExistsError, WeakPasswordError
 from hashing.sha256_hasher import SHA256Hasher
 from interfaces import Authenticator
 from key_management.random_gen import SecureRandom
-
-logger = logging.getLogger(__name__)
 
 ALGORITHM = "hmac_sha256_salt"
 SALT_SIZE = 16
@@ -41,7 +37,7 @@ HASH_SIZE = 32
 
 @dataclass(frozen=True)
 class PasswordPolicy:
-    """Minimal NIST SP 800-63B style policy: favour length over composition rules."""
+    """minimal nist sp 800-63b style policy: favour length over composition rules."""
 
     min_length: int = 8
     max_length: int = 256
@@ -49,18 +45,18 @@ class PasswordPolicy:
 
     def check(self, user_id: str, password: str) -> None:
         if len(password) < self.min_length:
-            raise WeakPasswordError(f"password must be at least {self.min_length} characters")
+            raise ValueError(f"password must be at least {self.min_length} characters")
         if len(password) > self.max_length:
-            raise WeakPasswordError(f"password must be at most {self.max_length} characters")
+            raise ValueError(f"password must be at most {self.max_length} characters")
         if not password.strip():
-            raise WeakPasswordError("password must not be blank")
+            raise ValueError("password must not be blank")
         if self.forbid_user_id and user_id.casefold() in password.casefold():
-            raise WeakPasswordError("password must not contain the user id")
+            raise ValueError("password must not contain the user id")
 
 
 @dataclass(frozen=True)
 class PasswordRecord:
-    """A stored HMAC password record."""
+    """a stored hmac password record."""
 
     salt: bytes
     password_hash: bytes
@@ -89,7 +85,7 @@ class _FailureState:
 
 
 def _normalize_password(password: str) -> bytes:
-    """NFKC-normalise so visually identical Unicode passwords hash identically."""
+    """nfkc-normalise so visually identical unicode passwords hash identically."""
     if not isinstance(password, str):
         raise TypeError("password must be a str")
     return unicodedata.normalize("NFKC", password).encode("utf-8")
@@ -101,7 +97,7 @@ def _check_user_id(user_id: str) -> None:
 
 
 class PasswordAuthenticator(Authenticator):
-    """Authenticates users using salted HMAC-SHA256 records."""
+    """authenticates users using salted hmac-sha256 records."""
 
     def __init__(
         self,
@@ -120,7 +116,7 @@ class PasswordAuthenticator(Authenticator):
         self._users: dict[str, PasswordRecord] = {}
         self._failures: dict[str, _FailureState] = {}
         self._lock = threading.RLock()
-        # Fixed salt for the dummy hash computed when a user_id is unknown.
+        # fixed salt for the dummy hash computed when a user_id is unknown.
         self._dummy_salt = b"\x00" * SALT_SIZE
 
     # -- hashing -------------------------------------------------------------
@@ -131,25 +127,24 @@ class PasswordAuthenticator(Authenticator):
         password_hash = self.hasher.hmac_sign(salt, password_bytes)
         return PasswordRecord(salt, password_hash)
 
-    # -- Authenticator interface ---------------------------------------------
+    # -- authenticator interface ---------------------------------------------
 
     def register(self, user_id: str, password: str) -> None:
-        """Hash password with a fresh salt and store it for user_id."""
+        """hash password with a fresh salt and store it for user_id."""
         _check_user_id(user_id)
         _normalize_password(password)  # type check before the policy
         self.policy.check(user_id, password)
         with self._lock:
             if user_id in self._users:
-                raise UserExistsError(f"user {user_id!r} is already registered")
+                raise ValueError(f"user {user_id!r} is already registered")
         record = self._new_record(password)
         with self._lock:
             if user_id in self._users:
-                raise UserExistsError(f"user {user_id!r} is already registered")
+                raise ValueError(f"user {user_id!r} is already registered")
             self._users[user_id] = record
-        logger.info("registered password for user %r", user_id)
 
     def authenticate(self, user_id: str, password: str) -> bool:
-        """Verify password against the stored salted hash for user_id."""
+        """verify password against the stored salted hash for user_id."""
         if not isinstance(user_id, str) or not isinstance(password, str):
             return False
         password_bytes = _normalize_password(password)
@@ -157,12 +152,10 @@ class PasswordAuthenticator(Authenticator):
         with self._lock:
             record = self._users.get(user_id)
             if record is not None and self.is_locked(user_id):
-                logger.warning("rejected login for locked account %r", user_id)
                 return False
 
         if record is None:
             self.hasher.hmac_sign(self._dummy_salt, password_bytes)
-            logger.info("failed login for unknown user")
             return False
 
         candidate = self.hasher.hmac_sign(record.salt, password_bytes)
@@ -171,7 +164,6 @@ class PasswordAuthenticator(Authenticator):
         with self._lock:
             if not ok:
                 self._record_failure(user_id)
-                logger.info("failed password login for user %r", user_id)
                 return False
             self._failures.pop(user_id, None)
 
@@ -180,33 +172,31 @@ class PasswordAuthenticator(Authenticator):
     # -- account management --------------------------------------------------
 
     def change_password(self, user_id: str, old_password: str, new_password: str) -> bool:
-        """Replace the password after proving knowledge of the old one."""
+        """replace the password after proving knowledge of the old one."""
         if not self.authenticate(user_id, old_password):
             return False
         self.policy.check(user_id, new_password)
         record = self._new_record(new_password)
         with self._lock:
             self._users[user_id] = record
-        logger.info("changed password for user %r", user_id)
         return True
 
     def reset_password(self, user_id: str, new_password: str) -> None:
-        """Administrative reset: set a new password without the old one and unlock the account."""
+        """administrative reset: set a new password without the old one and unlock the account."""
         _check_user_id(user_id)
         self.policy.check(user_id, new_password)
         with self._lock:
             if user_id not in self._users:
-                raise UnknownUserError(f"user {user_id!r} is not registered")
+                raise KeyError(f"user {user_id!r} is not registered")
         record = self._new_record(new_password)
         with self._lock:
             self._users[user_id] = record
             self._failures.pop(user_id, None)
-        logger.info("administrative password reset for user %r", user_id)
 
     def remove_user(self, user_id: str) -> None:
         with self._lock:
             if self._users.pop(user_id, None) is None:
-                raise UnknownUserError(f"user {user_id!r} is not registered")
+                raise KeyError(f"user {user_id!r} is not registered")
             self._failures.pop(user_id, None)
 
     def is_registered(self, user_id: str) -> bool:
@@ -221,7 +211,6 @@ class PasswordAuthenticator(Authenticator):
         if self.max_failed_attempts and state.count >= self.max_failed_attempts:
             state.locked_until = self._clock() + self.lockout_seconds
             state.count = 0
-            logger.warning("locked account %r after repeated failures", user_id)
 
     def is_locked(self, user_id: str) -> bool:
         with self._lock:

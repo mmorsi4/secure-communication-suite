@@ -1,4 +1,4 @@
-"""Cryptographic wire protocol: RSA key exchange, AES-EAX encryption, and SHA-256 HMAC framing."""
+"""cryptographic wire protocol: rsa key exchange, aes-eax encryption, and sha-256 hmac framing."""
 
 import socket
 import struct
@@ -12,16 +12,16 @@ from key_management.key_manager import KeyManager
 HANDSHAKE_MAGIC = b"HS01"
 PACKET_MAGIC = b"PK01"
 HMAC_SIZE = 32
-MAX_FRAME_SIZE = 16 * 1024 * 1024  # 16 MiB cap against oversized frame allocations
+MAX_FRAME_SIZE = 16 * 1024 * 1024  # 16 mib cap against oversized frame allocations
 
-# Inner encrypted-channel message types shared by SecureServer and SecureClient.
+# inner encrypted-channel message types shared by secureserver and secureclient.
 MSG_CONTROL = 0x01
 MSG_DATA = 0x02
 MSG_ERROR = 0x03
 
 
 def _recv_exact(sock: socket.socket, count: int) -> bytes:
-    """Read exactly ``count`` bytes from ``sock`` or raise ``ConnectionError``."""
+    """read exactly ``count`` bytes from ``sock`` or raise a connection error."""
     chunks = bytearray()
     while len(chunks) < count:
         chunk = sock.recv(count - len(chunks))
@@ -32,14 +32,14 @@ def _recv_exact(sock: socket.socket, count: int) -> bytes:
 
 
 def send_frame(sock: socket.socket, data: bytes) -> None:
-    """Write a 4-byte big-endian length-prefixed frame to ``sock``."""
+    """write a 4-byte big-endian length-prefixed frame to ``sock``."""
     if len(data) > MAX_FRAME_SIZE:
         raise ValueError(f"frame exceeds maximum size ({MAX_FRAME_SIZE} bytes)")
     sock.sendall(struct.pack(">I", len(data)) + data)
 
 
 def recv_frame(sock: socket.socket, max_size: int = MAX_FRAME_SIZE) -> bytes:
-    """Read a 4-byte big-endian length-prefixed frame from ``sock``."""
+    """read a 4-byte big-endian length-prefixed frame from ``sock``."""
     header = _recv_exact(sock, 4)
     (length,) = struct.unpack(">I", header)
     if length == 0 or length > max_size:
@@ -48,7 +48,7 @@ def recv_frame(sock: socket.socket, max_size: int = MAX_FRAME_SIZE) -> bytes:
 
 
 class SecureProtocol:
-    """Handles handshake, session-key exchange, and encrypted message framing."""
+    """handles handshake, session-key exchange, and encrypted message framing."""
 
     def __init__(
         self,
@@ -80,9 +80,9 @@ class SecureProtocol:
         peer_public_key: tuple[int, int],
         session_key: Optional[bytes] = None,
     ) -> tuple[bytes, bytes]:
-        """Generate (or use) an AES session key and wrap it for ``peer_public_key``.
+        """generate (or use) an aes session key and wrap it for ``peer_public_key``.
 
-        Returns ``(handshake_payload, session_key)``.
+        returns ``(handshake_payload, session_key)``.
         """
         key_bits = self.aes_cipher.key_size_bytes * 8
         key = (
@@ -99,13 +99,13 @@ class SecureProtocol:
         return payload, key
 
     def initiate_handshake(self, peer_public_key: tuple[int, int]) -> bytes:
-        """Create an initial handshake payload containing a wrapped AES session key."""
+        """create an initial handshake payload containing a wrapped aes session key."""
         payload, key = self.create_handshake(peer_public_key)
         self.last_session_key = key
         return payload
 
     def accept_handshake(self, payload: bytes, private_key: tuple[int, ...]) -> bytes:
-        """Unwrap and return the shared AES session key from a handshake payload."""
+        """unwrap and return the shared aes session key from a handshake payload."""
         if not isinstance(payload, (bytes, bytearray)) or len(payload) < 6:
             raise ValueError("malformed handshake payload")
         if payload[:4] != HANDSHAKE_MAGIC:
@@ -122,7 +122,7 @@ class SecureProtocol:
         return session_key
 
     def pack_message(self, plaintext: bytes, session_key: bytes) -> bytes:
-        """Encrypt and integrity-protect a message for network transmission."""
+        """encrypt and integrity-protect a message for network transmission."""
         if not isinstance(plaintext, (bytes, bytearray)):
             raise TypeError("plaintext must be bytes")
         if not isinstance(session_key, (bytes, bytearray)):
@@ -141,7 +141,7 @@ class SecureProtocol:
         return body + mac
 
     def unpack_message(self, packet: bytes, session_key: bytes) -> bytes:
-        """Verify integrity and decrypt a received network packet."""
+        """verify integrity and decrypt a received network packet."""
         if not isinstance(packet, (bytes, bytearray)):
             raise TypeError("packet must be bytes")
         if not isinstance(session_key, (bytes, bytearray)):
@@ -172,10 +172,10 @@ class SecureProtocol:
 
     @staticmethod
     def send_frame(sock: socket.socket, data: bytes) -> None:
-        """Write a length-prefixed frame to ``sock``."""
+        """write a length-prefixed frame to ``sock``."""
         send_frame(sock, data)
 
     @staticmethod
     def recv_frame(sock: socket.socket, max_size: int = MAX_FRAME_SIZE) -> bytes:
-        """Read a length-prefixed frame from ``sock``."""
+        """read a length-prefixed frame from ``sock``."""
         return recv_frame(sock, max_size=max_size)

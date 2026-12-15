@@ -50,7 +50,7 @@ def I_FUNC(x: int, y: int, z: int) -> int:
 
 
 def constant_time_equal(a: bytes, b: bytes) -> bool:
-    """Compare two byte strings in constant time with respect to their contents."""
+    """compare two byte strings in constant time with respect to their contents."""
     if len(a) != len(b):
         return False
     diff = 0
@@ -92,10 +92,10 @@ def process_block(block: bytes, H: list[int]) -> list[int]:
 
 
 class MD5Hasher(HashFunction):
-    """Computes and verifies MD5 digests (educational / legacy option per spec)."""
+    """computes and verifies md5 digests (legacy option)."""
 
     def digest(self, data: bytes | str) -> bytes:
-        """Return the raw MD5 digest of data."""
+        """return the raw md5 digest of data."""
         if isinstance(data, str):
             message = data.encode("utf-8")
         else:
@@ -121,9 +121,9 @@ class MD5Hasher(HashFunction):
         return b"".join(value.to_bytes(4, "little") for value in H)
 
     def hexdigest(self, data: bytes | str) -> str:
-        """Return the hexadecimal MD5 digest of data."""
+        """return the hexadecimal md5 digest of data."""
         return self.digest(data).hex()
 
     def verify(self, data: bytes | str, expected_digest: bytes) -> bool:
-        """Verify data against expected_digest in constant time."""
+        """verify data against expected_digest in constant time."""
         return constant_time_equal(self.digest(data), expected_digest)

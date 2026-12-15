@@ -1,4 +1,4 @@
-"""Authenticated, encrypted TCP client built on ``SecureProtocol``."""
+"""authenticated, encrypted tcp client."""
 
 import json
 import socket
@@ -17,7 +17,7 @@ from .protocol import (
 
 
 class SecureClient:
-    """TCP client that connects to SecureServer, authenticates, and sends encrypted data."""
+    """tcp client that connects to the server, authenticates, and sends encrypted data."""
 
     def __init__(
         self,
@@ -86,7 +86,7 @@ class SecureClient:
         private_key: Optional[tuple[int, ...]] = None,
         token: Optional[str] = None,
     ) -> None:
-        """Connect to the server, perform the cryptographic handshake, and optionally authenticate."""
+        """connect to the server, perform the cryptographic handshake, and optionally authenticate."""
         if self._socket is not None:
             self.close()
 
@@ -121,7 +121,7 @@ class SecureClient:
             raise
 
     def authenticate_password(self, user_id: str, password: str) -> str:
-        """Authenticate over the encrypted channel using a password and store the session token."""
+        """authenticate over the encrypted channel using a password and store the session token."""
         resp = self._control_request(
             {"action": "auth_password", "user_id": user_id, "password": password}
         )
@@ -131,7 +131,7 @@ class SecureClient:
         return self.session_token
 
     def authenticate_certificate(self, user_id: str, private_key: tuple[int, ...]) -> str:
-        """Authenticate over the encrypted channel using RSA certificate challenge-response."""
+        """authenticate over the encrypted channel using rsa certificate challenge-response."""
         begin_resp = self._control_request({"action": "auth_cert_begin", "user_id": user_id})
         if not begin_resp.get("ok") or "challenge" not in begin_resp:
             raise PermissionError(begin_resp.get("error", "failed to obtain login challenge"))
@@ -158,7 +158,7 @@ class SecureClient:
         return self.session_token
 
     def authenticate_token(self, token: str) -> str:
-        """Authenticate using an existing ``AuthManager`` session token."""
+        """authenticate using an existing session token."""
         resp = self._control_request({"action": "auth_token", "token": token})
         if not resp.get("ok"):
             raise PermissionError(resp.get("error", "session token rejected"))
@@ -166,20 +166,20 @@ class SecureClient:
         return token
 
     def logout(self) -> None:
-        """Invalidate the active server session for this connection."""
+        """invalidate the active server session for this connection."""
         resp = self._control_request({"action": "logout"})
         if not resp.get("ok"):
             raise RuntimeError(resp.get("error", "logout failed"))
         self.session_token = None
 
     def send_message(self, plaintext: bytes) -> None:
-        """Encrypt and send a message over the established secure channel."""
+        """encrypt and send a message over the established secure channel."""
         if not isinstance(plaintext, (bytes, bytearray)):
             raise TypeError("plaintext must be bytes")
         self._send_encrypted(MSG_DATA, bytes(plaintext))
 
     def receive_message(self) -> bytes:
-        """Receive, verify, and decrypt a message from the server."""
+        """receive, verify, and decrypt a message from the server."""
         msg_type, payload = self._recv_encrypted()
         if msg_type == MSG_ERROR:
             err = json.loads(payload.decode("utf-8")).get("error", "server error")
@@ -189,7 +189,7 @@ class SecureClient:
         return payload
 
     def close(self) -> None:
-        """Close the connection."""
+        """close the connection."""
         sock = self._socket
         self._socket = None
         self._session_key = None

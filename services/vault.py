@@ -1,4 +1,4 @@
-"""Encrypted at-rest file vault using AES-EAX and SHA-256 integrity checks."""
+"""encrypted at-rest file vault using aes-eax and sha-256 integrity checks."""
 
 import json
 import os
@@ -16,7 +16,7 @@ SAFE_ITEM_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 
 
 class SecureVault:
-    """Encrypts and integrity-checks data stored on disk."""
+    """encrypts and integrity-checks data stored on disk."""
 
     def __init__(
         self,
@@ -73,18 +73,18 @@ class SecureVault:
         )
 
     def generate_key(self, bits: int = 128) -> bytes:
-        """Generate a symmetric key for vault encryption via ``KeyManager``."""
+        """generate a symmetric key for vault encryption via the key manager."""
         return self.key_manager.generate_symmetric_key(bits=bits)
 
     def store_bytes(self, data: bytes, item_name: str, key: bytes) -> None:
-        """Encrypt raw bytes and persist them with SHA-256 integrity protection."""
+        """encrypt raw bytes and persist them with sha-256 integrity protection."""
         if not isinstance(data, (bytes, bytearray)):
             raise TypeError("data must be bytes")
         plaintext = bytes(data)
         key_bytes = bytes(key)
         cipher = self._cipher_for_key(key_bytes)
 
-        # Embed the plaintext SHA-256 inside the ciphertext so it is not leaked on disk.
+        # embed the plaintext sha-256 inside the ciphertext so it is not leaked on disk.
         plaintext_digest = self.hasher.digest(plaintext)
         nonce, ciphertext, tag = cipher.encrypt(plaintext_digest + plaintext, key_bytes)
         mac = self.hasher.hmac_sign(
@@ -107,7 +107,7 @@ class SecureVault:
         os.replace(tmp_path, target)
 
     def retrieve_bytes(self, item_name: str, key: bytes) -> bytes:
-        """Load, verify integrity, and decrypt an item from the vault."""
+        """load, verify integrity, and decrypt an item from the vault."""
         key_bytes = bytes(key)
         cipher = self._cipher_for_key(key_bytes)
         target = self._item_path(item_name)
@@ -148,13 +148,13 @@ class SecureVault:
         return plaintext
 
     def store_file(self, source_path: str, item_name: str, key: bytes) -> None:
-        """Encrypt a file and store it with an integrity digest."""
+        """encrypt a file and store it with an integrity digest."""
         with open(source_path, "rb") as handle:
             data = handle.read()
         self.store_bytes(data, item_name, key)
 
     def retrieve_file(self, item_name: str, dest_path: str, key: bytes) -> None:
-        """Decrypt a stored file and verify its integrity."""
+        """decrypt a stored file and verify its integrity."""
         plaintext = self.retrieve_bytes(item_name, key)
         dest_dir = os.path.dirname(os.path.abspath(dest_path))
         if dest_dir:
@@ -163,16 +163,16 @@ class SecureVault:
             handle.write(plaintext)
 
     def item_exists(self, item_name: str) -> bool:
-        """Return True if ``item_name`` exists in the vault."""
+        """return true if ``item_name`` exists in the vault."""
         return self._item_path(item_name).exists()
 
     def list_items(self) -> list[str]:
-        """Return sorted item names stored in the vault."""
+        """return sorted item names stored in the vault."""
         root = self._vault_root()
         return sorted(p.stem for p in root.glob("*.vault") if p.is_file())
 
     def delete_item(self, item_name: str) -> None:
-        """Delete a stored vault item."""
+        """delete a stored vault item."""
         target = self._item_path(item_name)
         if not target.exists():
             raise FileNotFoundError(f"vault item {item_name!r} does not exist")

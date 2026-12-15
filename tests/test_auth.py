@@ -1,12 +1,11 @@
-"""Unit and integration tests for the authentication module (auth/).
+"""unit and integration tests for the authentication module (auth/).
 
-Runs offline: ``OfflineRandom`` replaces the QRNG-backed ``trng()`` with the OS
-CSPRNG so the daily QRNG quota is not consumed.
+runs offline: the test generator replaces the qrng-backed ``trng()`` with the os
+csprng so the daily qrng quota is not consumed.
 """
 
 import hmac
 import json
-import logging
 import os
 import secrets
 import tempfile
@@ -16,24 +15,15 @@ from asymmetric.rsa_cipher import RSACipher
 from auth.auth_manager import AuthManager
 from auth.cert_auth import CertificateAuthenticator, challenge_message, sign_challenge
 from auth.certificates import Certificate, CertificateAuthority, verify_certificate
-from auth.exceptions import CertificateError, UnknownUserError, UserExistsError, WeakPasswordError
 from auth.password_auth import PasswordAuthenticator, PasswordPolicy, PasswordRecord
-from auth.signatures import emsa_pkcs1_v15_encode, sign_bytes, verify_bytes
 from hashing.sha256_hasher import SHA256Hasher
 from key_management.random_gen import SecureRandom
 
-def setUpModule() -> None:
-    logging.disable(logging.CRITICAL)  # expected lockout/revocation warnings are noise here
-
-
-def tearDownModule() -> None:
-    logging.disable(logging.NOTSET)
-
-
 class OfflineRandom(SecureRandom):
-    """SecureRandom with trng() mocked by the OS CSPRNG (no network, no API key)."""
+    """random generator with trng() mocked by the os csprng (no network, no api key)."""
 
-    def __init__(self) -> None:  # skip the API-key check
+    def __init__(self) -> None:
+        super().__init__()
         self.calls = 0
 
     def trng(self, num_bytes: int) -> bytes:
@@ -63,12 +53,12 @@ def make_password_auth(**kwargs) -> PasswordAuthenticator:
 
 
 # ---------------------------------------------------------------------------
-# Salted HMAC-SHA256
+# salted hmac-sha256
 # ---------------------------------------------------------------------------
 
 
 # ---------------------------------------------------------------------------
-# Password-based authentication
+# password-based authentication
 # ---------------------------------------------------------------------------
 
 
@@ -88,12 +78,12 @@ class TestPasswordAuthenticator(unittest.TestCase):
         self.assertFalse(self.auth.authenticate(None, "correct horse battery"))
 
     def test_duplicate_registration_rejected(self):
-        with self.assertRaises(UserExistsError):
+        with self.assertRaisesRegex(ValueError, "already registered"):
             self.auth.register("alice", "another good password")
 
     def test_password_policy(self):
         for bad in ("short", "        ", "my-name-is-bob!", "x" * 300):
-            with self.subTest(password=bad), self.assertRaises(WeakPasswordError):
+            with self.subTest(password=bad), self.assertRaisesRegex(ValueError, "password must"):
                 self.auth.register("bob", bad)
         with self.assertRaises(ValueError):
             self.auth.register("", "valid password 1")
@@ -122,7 +112,7 @@ class TestPasswordAuthenticator(unittest.TestCase):
         for _ in range(3):
             self.assertFalse(self.auth.authenticate("alice", "wrong password!"))
         self.assertTrue(self.auth.is_locked("alice"))
-        # Even the right password is refused while locked.
+        # even the right password is refused while locked.
         self.assertFalse(self.auth.authenticate("alice", "correct horse battery"))
         self.clock.advance(61)
         self.assertFalse(self.auth.is_locked("alice"))
@@ -149,14 +139,14 @@ class TestPasswordAuthenticator(unittest.TestCase):
         self.assertTrue(self.auth.authenticate("alice", "brand new secret"))
         self.auth.reset_password("alice", "admin chosen secret")
         self.assertTrue(self.auth.authenticate("alice", "admin chosen secret"))
-        with self.assertRaises(UnknownUserError):
+        with self.assertRaisesRegex(KeyError, "not registered"):
             self.auth.reset_password("nobody", "admin chosen secret")
 
     def test_remove_user(self):
         self.auth.remove_user("alice")
         self.assertFalse(self.auth.is_registered("alice"))
         self.assertFalse(self.auth.authenticate("alice", "correct horse battery"))
-        with self.assertRaises(UnknownUserError):
+        with self.assertRaisesRegex(KeyError, "not registered"):
             self.auth.remove_user("alice")
 
     def test_save_and_load(self):
@@ -190,35 +180,7 @@ class TestPasswordAuthenticator(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
-# RSA signatures
-# ---------------------------------------------------------------------------
-
-
-class TestSignatures(unittest.TestCase):
-    def test_sign_and_verify(self):
-        msg = b"integrity and authenticity"
-        sig = sign_bytes(msg, ALICE_KEYS["private_key"], RSA)
-        self.assertTrue(verify_bytes(msg, sig, ALICE_KEYS["public_key"], RSA))
-        self.assertFalse(verify_bytes(msg + b"!", sig, ALICE_KEYS["public_key"], RSA))
-        self.assertFalse(verify_bytes(msg, sig, BOB_KEYS["public_key"], RSA))
-        self.assertFalse(verify_bytes(msg, sig + 1, ALICE_KEYS["public_key"], RSA))
-        self.assertFalse(verify_bytes(msg, "not an int", ALICE_KEYS["public_key"], RSA))
-
-    def test_encoding_structure(self):
-        n = ALICE_KEYS["public_key"][0]
-        k = (n.bit_length() + 7) // 8
-        em = emsa_pkcs1_v15_encode(b"abc", k).to_bytes(k, "big")
-        self.assertTrue(em.startswith(b"\x00\x01\xff"))
-        self.assertTrue(em.endswith(SHA256Hasher().digest(b"abc")))
-        self.assertLess(int.from_bytes(em, "big"), n)
-
-    def test_modulus_too_small(self):
-        with self.assertRaises(ValueError):
-            emsa_pkcs1_v15_encode(b"abc", 40)
-
-
-# ---------------------------------------------------------------------------
-# Certificates / CA
+# certificates / ca
 # ---------------------------------------------------------------------------
 
 
@@ -239,7 +201,7 @@ class TestCertificateAuthority(unittest.TestCase):
         self.assertEqual(cert.subject, "alice")
         self.assertEqual(cert.issuer, "CSE461 Root CA")
         self.assertFalse(cert.is_ca)
-        self.assertTrue(self.ca.verify_certificate(cert))
+        verify_certificate(cert, self.ca.public_key, expected_issuer=self.ca.name, now=self.clock())
 
     def test_tampering_breaks_signature(self):
         from dataclasses import replace
@@ -251,27 +213,39 @@ class TestCertificateAuthority(unittest.TestCase):
             replace(cert, not_after=cert.not_after + 10**9),
             replace(cert, is_ca=True),
         ):
-            with self.subTest(forged=forged), self.assertRaises(CertificateError):
+            with self.subTest(forged=forged), self.assertRaises(ValueError):
                 verify_certificate(forged, self.ca.public_key, now=self.clock())
+
+    def test_invalid_signature_types(self):
+        from dataclasses import replace
+
+        for signature in (True, "invalid"):
+            with self.subTest(signature=signature), self.assertRaises(ValueError):
+                verify_certificate(replace(self.ca.certificate, signature=signature), self.ca.public_key, now=self.clock())
 
     def test_validity_window(self):
         cert = self.ca.issue_certificate("alice", ALICE_KEYS["public_key"], validity_seconds=100)
-        self.assertFalse(self.ca.verify_certificate(cert, now=cert.not_before - 1))
-        self.assertTrue(self.ca.verify_certificate(cert, now=cert.not_after))
-        self.assertFalse(self.ca.verify_certificate(cert, now=cert.not_after + 1))
+        with self.assertRaisesRegex(ValueError, "not yet valid"):
+            verify_certificate(cert, self.ca.public_key, now=cert.not_before - 1)
+        verify_certificate(cert, self.ca.public_key, now=cert.not_before)
+        verify_certificate(cert, self.ca.public_key, now=cert.not_after)
+        with self.assertRaisesRegex(ValueError, "expired"):
+            verify_certificate(cert, self.ca.public_key, now=cert.not_after + 1)
 
     def test_revocation(self):
         cert = self.ca.issue_certificate("bob", BOB_KEYS["public_key"])
         self.ca.revoke(cert)
         self.assertIn(cert.serial, self.ca.revoked_serials)
-        self.assertFalse(self.ca.verify_certificate(cert))
+        with self.assertRaisesRegex(ValueError, "revoked"):
+            verify_certificate(cert, self.ca.public_key, now=self.clock(), revoked_serials=self.ca.revoked_serials)
 
     def test_rogue_ca_and_wrong_issuer(self):
         rogue = CertificateAuthority("CSE461 Root CA", keypair=MALLORY_KEYS, rsa_cipher=RSA, clock=self.clock)
         forged = rogue.issue_certificate("alice", MALLORY_KEYS["public_key"])
-        self.assertFalse(self.ca.verify_certificate(forged))
+        with self.assertRaisesRegex(ValueError, "signature"):
+            verify_certificate(forged, self.ca.public_key, expected_issuer=self.ca.name, now=self.clock())
         cert = self.ca.issue_certificate("alice", ALICE_KEYS["public_key"])
-        with self.assertRaises(CertificateError):
+        with self.assertRaises(ValueError):
             verify_certificate(cert, self.ca.public_key, expected_issuer="Other CA", now=self.clock())
 
     def test_serialization_roundtrip(self):
@@ -279,21 +253,21 @@ class TestCertificateAuthority(unittest.TestCase):
         restored = Certificate.from_json(cert.to_json())
         self.assertEqual(restored, cert)
         self.assertEqual(restored.fingerprint(), cert.fingerprint())
-        self.assertTrue(self.ca.verify_certificate(restored))
-        with self.assertRaises(CertificateError):
+        verify_certificate(restored, self.ca.public_key, now=self.clock())
+        with self.assertRaises(ValueError):
             Certificate.from_json('{"serial": 1}')
-        with self.assertRaises(CertificateError):
+        with self.assertRaises(ValueError):
             Certificate.from_json("not json")
 
     def test_rejects_weak_keys(self):
-        with self.assertRaises(CertificateError):
+        with self.assertRaises(ValueError):
             self.ca.issue_certificate("tiny", (3233, 17))
         with self.assertRaises(ValueError):
             self.ca.issue_certificate("", ALICE_KEYS["public_key"])
 
 
 # ---------------------------------------------------------------------------
-# Certificate-based (challenge-response) authentication
+# certificate-based (challenge-response) authentication
 # ---------------------------------------------------------------------------
 
 
@@ -310,6 +284,24 @@ class TestCertificateAuthenticatorRawKeys(unittest.TestCase):
         challenge = self.auth.create_challenge("alice")
         self.assertEqual(len(challenge), 32)
         self.assertTrue(self.auth.authenticate("alice", self.respond("alice", ALICE_KEYS, challenge)))
+
+    def test_challenge_signs_sha256_digest_directly(self):
+        challenge = self.auth.create_challenge("alice")
+        digest = SHA256Hasher().digest(challenge_message("alice", challenge))
+        expected = RSA.sign(int.from_bytes(digest, "big"), ALICE_KEYS["private_key"])
+        self.assertEqual(sign_challenge("alice", challenge, ALICE_KEYS["private_key"]), expected)
+        self.assertTrue(self.auth.authenticate("alice", (challenge, expected)))
+
+    def test_modulus_too_small(self):
+        with self.assertRaises(ValueError):
+            sign_challenge("alice", bytes(32), (3233, 2753))
+
+    def test_invalid_signature_consumes_challenge(self):
+        for signature in (True, "invalid"):
+            with self.subTest(signature=signature):
+                challenge = self.auth.create_challenge("alice")
+                self.assertFalse(self.auth.authenticate("alice", (challenge, signature)))
+                self.assertFalse(self.auth.authenticate("alice", self.respond("alice", ALICE_KEYS, challenge)))
 
     def test_unbound_challenge(self):
         challenge = self.auth.create_challenge()
@@ -343,7 +335,7 @@ class TestCertificateAuthenticatorRawKeys(unittest.TestCase):
 
     def test_response_bound_to_user(self):
         self.auth.register("bob", BOB_KEYS["public_key"])
-        # A challenge issued to alice cannot be spent by bob ...
+        # a challenge issued to alice cannot be spent by bob ...
         challenge = self.auth.create_challenge("alice")
         self.assertFalse(self.auth.authenticate("bob", self.respond("bob", BOB_KEYS, challenge)))
         # ... and alice's signature cannot be presented as bob's.
@@ -363,14 +355,14 @@ class TestCertificateAuthenticatorRawKeys(unittest.TestCase):
         self.assertFalse(self.auth.authenticate("alice", ("str", 5)))
 
     def test_registration_rules(self):
-        with self.assertRaises(UserExistsError):
+        with self.assertRaisesRegex(ValueError, "already registered"):
             self.auth.register("alice", BOB_KEYS["public_key"])
         self.auth.register("alice", BOB_KEYS["public_key"], replace=True)
         self.assertEqual(self.auth.get_public_key("alice"), BOB_KEYS["public_key"])
-        with self.assertRaises(CertificateError):
+        with self.assertRaises(ValueError):
             self.auth.register("tiny", (3233, 17))
         cert_without_ca = Certificate(1, "x", "y", ALICE_KEYS["public_key"], 0, 1)
-        with self.assertRaises(CertificateError):
+        with self.assertRaises(ValueError):
             self.auth.register("x", cert_without_ca)
         self.auth.unregister("alice")
         self.assertFalse(self.auth.is_registered("alice"))
@@ -407,26 +399,26 @@ class TestCertificateAuthenticatorWithCA(unittest.TestCase):
         self.assertFalse(self.login("alice", MALLORY_KEYS))
 
     def test_raw_key_refused_when_ca_configured(self):
-        with self.assertRaises(CertificateError):
+        with self.assertRaises(ValueError):
             self.auth.register("bob", BOB_KEYS["public_key"])
 
     def test_subject_must_match(self):
-        with self.assertRaises(CertificateError):
+        with self.assertRaises(ValueError):
             self.auth.register("mallory", self.alice_cert)
 
     def test_ca_certificate_cannot_log_in(self):
-        with self.assertRaises(CertificateError):
+        with self.assertRaises(ValueError):
             self.auth.register("CSE461 Root CA", self.ca.certificate)
 
     def test_rogue_ca_certificate_rejected(self):
         rogue = CertificateAuthority("CSE461 Root CA", keypair=MALLORY_KEYS, rsa_cipher=RSA, clock=self.ca_clock)
-        with self.assertRaises(CertificateError):
+        with self.assertRaises(ValueError):
             self.auth.register("bob", rogue.issue_certificate("bob", MALLORY_KEYS["public_key"]))
 
     def test_expired_certificate(self):
         self.clock.advance(3601)
         self.assertFalse(self.login("alice", ALICE_KEYS))
-        with self.assertRaises(CertificateError):
+        with self.assertRaises(ValueError):
             self.auth.register("alice", self.alice_cert, replace=True)
 
     def test_revoked_certificate(self):
@@ -435,12 +427,12 @@ class TestCertificateAuthenticatorWithCA(unittest.TestCase):
         self.assertTrue(self.login("bob", BOB_KEYS))
         self.auth.revoke_certificate(bob_cert.serial)
         self.assertFalse(self.login("bob", BOB_KEYS))
-        with self.assertRaises(CertificateError):
+        with self.assertRaises(ValueError):
             self.auth.register("bob", bob_cert, replace=True)
 
     def test_certificate_renewal(self):
         renewed = self.ca.issue_certificate("alice", BOB_KEYS["public_key"])
-        with self.assertRaises(UserExistsError):
+        with self.assertRaisesRegex(ValueError, "already registered"):
             self.auth.register("alice", renewed)
         self.auth.register("alice", renewed, replace=True)
         self.assertTrue(self.login("alice", BOB_KEYS))
@@ -448,7 +440,7 @@ class TestCertificateAuthenticatorWithCA(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
-# AuthManager (sessions)
+# authmanager (sessions)
 # ---------------------------------------------------------------------------
 
 

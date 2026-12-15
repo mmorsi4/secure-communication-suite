@@ -1,7 +1,7 @@
-"""Unit tests for AESCipher, DESCipher and EncryptionWorker.
+"""unit tests for aes, des and the encryption worker.
 
-Known-answer vectors come from Stallings 8e (Ch 4 DES example, Ch 6 AES example)
-and FIPS-197. Cross-checks decrypt our EAX output with PyCryptodome.
+known-answer vectors come from stallings 8e (ch 4 des example, ch 6 aes example)
+and fips-197. cross-checks decrypt our eax output with pycryptodome.
 """
 
 import queue
@@ -20,7 +20,7 @@ MESSAGES = (b"", b"hi", b"x" * 8, b"y" * 16, b"Secure Communication Suite " * 3)
 
 class TestAESPrimitives(unittest.TestCase):
     def test_gf_multiplication(self):
-        # Stallings Ch 5/6 example: {57} * {83} = {C1}
+        # stallings ch 5/6 example: {57} * {83} = {c1}
         self.assertEqual(aes_cipher.gf_mul(0x57, 0x83), 0xC1)
         self.assertEqual(aes_cipher.xtime(0x80), 0x1B)
 
@@ -37,9 +37,9 @@ class TestAESPrimitives(unittest.TestCase):
     def test_key_expansion_stallings(self):
         words = aes_cipher.key_expansion(bytes.fromhex("0f1571c947d9e8590cb7add6af7f6798"))
         self.assertEqual(len(words), 44)
-        self.assertEqual(bytes(words[4]).hex(), "dc9037b0")  # w4 in the Ch 6 example
-        self.assertEqual(bytes(words[40]).hex(), "b48ef352")  # w40 (Table 6.4)
-        self.assertEqual(bytes(words[43]).hex(), "86261876")  # w43, last word (Table 6.4)
+        self.assertEqual(bytes(words[4]).hex(), "dc9037b0")  # w4 in the ch 6 example
+        self.assertEqual(bytes(words[40]).hex(), "b48ef352")  # w40 (table 6.4)
+        self.assertEqual(bytes(words[43]).hex(), "86261876")  # w43, last word (table 6.4)
 
     def test_known_answer_stallings(self):
         key = bytes.fromhex("0f1571c947d9e8590cb7add6af7f6798")

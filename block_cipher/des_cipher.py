@@ -1,17 +1,17 @@
-"""DES (Data Encryption Standard) and Triple DES implemented from scratch.
+"""des (data encryption standard) and triple des implemented from scratch.
 
-Follows Stallings, *Cryptography and Network Security* 8e:
-Tables are from Appendix C (Tables C.1-C.3) and use the textbook's 1-based bit numbering (bit 1 = left-most bit).
+follows stallings, *cryptography and network security* 8e:
+tables are from appendix c (tables c.1-c.3) and use the textbook's 1-based bit numbering (bit 1 = left-most bit).
 
-The block cipher is wrapped in EAX mode (see block_cipher/modes.py).
+the block cipher is wrapped in eax mode (see block_cipher/modes.py).
 """
 
 from block_cipher.modes import eax_decrypt, eax_encrypt
 from interfaces import BlockCipher
 
-BLOCK_SIZE = 8  # DES block = 64 bits = 8 bytes
+BLOCK_SIZE = 8  # des block = 64 bits = 8 bytes
 
-# Initial Permutation IP (Table C.1a)
+# initial permutation ip (table c.1a)
 IP = [58, 50, 42, 34, 26, 18, 10, 2,
       60, 52, 44, 36, 28, 20, 12, 4,
       62, 54, 46, 38, 30, 22, 14, 6,
@@ -21,7 +21,7 @@ IP = [58, 50, 42, 34, 26, 18, 10, 2,
       61, 53, 45, 37, 29, 21, 13, 5,
       63, 55, 47, 39, 31, 23, 15, 7]
 
-# Inverse Initial Permutation IP^-1 (Table C.1b)
+# inverse initial permutation ip^-1 (table c.1b)
 IP_INV = [40, 8, 48, 16, 56, 24, 64, 32,
           39, 7, 47, 15, 55, 23, 63, 31,
           38, 6, 46, 14, 54, 22, 62, 30,
@@ -31,7 +31,7 @@ IP_INV = [40, 8, 48, 16, 56, 24, 64, 32,
           34, 2, 42, 10, 50, 18, 58, 26,
           33, 1, 41, 9, 49, 17, 57, 25]
 
-# Expansion permutation E: 32 -> 48 bits (Table C.1c)
+# expansion permutation e: 32 -> 48 bits (table c.1c)
 E = [32, 1, 2, 3, 4, 5,
      4, 5, 6, 7, 8, 9,
      8, 9, 10, 11, 12, 13,
@@ -41,13 +41,13 @@ E = [32, 1, 2, 3, 4, 5,
      24, 25, 26, 27, 28, 29,
      28, 29, 30, 31, 32, 1]
 
-# Permutation function P (Table C.1d)
+# permutation function p (table c.1d)
 P = [16, 7, 20, 21, 29, 12, 28, 17,
      1, 15, 23, 26, 5, 18, 31, 10,
      2, 8, 24, 14, 32, 27, 3, 9,
      19, 13, 30, 6, 22, 11, 4, 25]
 
-# S-boxes S1..S8 (Table C.2): row = outer bits (b1 b6), column = middle 4 bits
+# s-boxes s1..s8 (table c.2): row = outer bits (b1 b6), column = middle 4 bits
 S_BOXES = [
     [[14, 4, 13, 1, 2, 15, 11, 8, 3, 10, 6, 12, 5, 9, 0, 7],
      [0, 15, 7, 4, 14, 2, 13, 1, 10, 6, 12, 11, 9, 5, 3, 8],
@@ -83,7 +83,7 @@ S_BOXES = [
      [2, 1, 14, 7, 4, 10, 8, 13, 15, 12, 9, 0, 3, 5, 6, 11]],
 ]
 
-# Key schedule: Permuted Choice One, 64 -> 56 bits; parity bits 8,16,...,64 dropped (Table C.3b)
+# key schedule: permuted choice one, 64 -> 56 bits; parity bits 8,16,...,64 dropped (table c.3b)
 PC1 = [57, 49, 41, 33, 25, 17, 9,
        1, 58, 50, 42, 34, 26, 18,
        10, 2, 59, 51, 43, 35, 27,
@@ -93,7 +93,7 @@ PC1 = [57, 49, 41, 33, 25, 17, 9,
        14, 6, 61, 53, 45, 37, 29,
        21, 13, 5, 28, 20, 12, 4]
 
-# Permuted Choice Two, 56 -> 48 bits (Table C.3c)
+# permuted choice two, 56 -> 48 bits (table c.3c)
 PC2 = [14, 17, 11, 24, 1, 5,
        3, 28, 15, 6, 21, 10,
        23, 19, 12, 4, 26, 8,
@@ -103,15 +103,15 @@ PC2 = [14, 17, 11, 24, 1, 5,
        44, 49, 39, 56, 34, 53,
        46, 42, 50, 36, 29, 32]
 
-# Left circular shifts per round (Table C.3d)
+# left circular shifts per round (table c.3d)
 SHIFTS = [1, 1, 2, 2, 2, 2, 2, 2, 1, 2, 2, 2, 2, 2, 2, 1]
 
 
 # ---------------------------------------------------------------------------
-# Bit helpers (blocks handled as Python ints)
+# bit helpers (blocks handled as python ints)
 # ---------------------------------------------------------------------------
 def permute(value: int, table: list[int], in_bits: int) -> int:
-    """Output bit i = input bit table[i] (1-based, counted from the left)."""
+    """output bit i = input bit table[i] (1-based, counted from the left)."""
     out = 0
     for position in table:
         out = (out << 1) | ((value >> (in_bits - position)) & 1)
@@ -123,12 +123,12 @@ def rotate_left_28(value: int, n: int) -> int:
 
 
 # ---------------------------------------------------------------------------
-# Key schedule 
+# key schedule
 # ---------------------------------------------------------------------------
 def generate_subkeys(key: bytes) -> list[int]:
-    """Return the 16 48-bit round subkeys K1..K16."""
+    """return the 16 48-bit round subkeys k1..k16."""
     k56 = permute(int.from_bytes(key, "big"), PC1, 64)
-    c, d = k56 >> 28, k56 & 0xFFFFFFF          # C0, D0 (28 bits each)
+    c, d = k56 >> 28, k56 & 0xFFFFFFF          # c0, d0 (28 bits each)
     subkeys = []
     for shift in SHIFTS:
         c, d = rotate_left_28(c, shift), rotate_left_28(d, shift)
@@ -137,35 +137,35 @@ def generate_subkeys(key: bytes) -> list[int]:
 
 
 # ---------------------------------------------------------------------------
-# Round function F(R, K) 
+# round function f(r, k)
 # ---------------------------------------------------------------------------
 def feistel_f(right: int, subkey: int) -> int:
-    x = permute(right, E, 32) ^ subkey             # E: 32 -> 48 bits, XOR with K_i
+    x = permute(right, E, 32) ^ subkey             # e: 32 -> 48 bits, xor with k_i
     output = 0
-    for i in range(8):                             # eight 6-bit groups -> S1..S8
+    for i in range(8):                             # eight 6-bit groups -> s1..s8
         six = (x >> (42 - 6 * i)) & 0x3F
         row = ((six >> 4) & 0b10) | (six & 1)      # outer bits b1 b6
         col = (six >> 1) & 0xF                     # middle bits b2..b5
         output = (output << 4) | S_BOXES[i][row][col]
-    return permute(output, P, 32)                  # permutation P
+    return permute(output, P, 32)                  # permutation p
 
 
 def des_block(block: bytes, subkeys: list[int]) -> bytes:
-    """One DES pass. Decryption = the same algorithm with subkeys in reverse order."""
+    """one des pass. decryption = the same algorithm with subkeys in reverse order."""
     value = permute(int.from_bytes(block, "big"), IP, 64)
     left, right = value >> 32, value & 0xFFFFFFFF
-    for k in subkeys:                              # 16 Feistel rounds
-        left, right = right, left ^ feistel_f(right, k)   # L_i = R_(i-1); R_i = L_(i-1) XOR F
+    for k in subkeys:                              # 16 feistel rounds
+        left, right = right, left ^ feistel_f(right, k)   # l_i = r_(i-1); r_i = l_(i-1) xor f
     preoutput = (right << 32) | left               # 32-bit swap after round 16
     return permute(preoutput, IP_INV, 64).to_bytes(BLOCK_SIZE, "big")
 
 
 # ---------------------------------------------------------------------------
-# DES / Triple DES 
+# des / triple des
 # ---------------------------------------------------------------------------
 def make_block_encryptor(key: bytes):
-    """Return a function that encrypts one 8-byte block with DES (8-byte key)
-    or 3DES (16-byte key: K1, K2, K3=K1; 24-byte key: K1, K2, K3)."""
+    """return a function that encrypts one 8-byte block with des (8-byte key)
+    or 3des (16-byte key: k1, k2, k3=k1; 24-byte key: k1, k2, k3)."""
     if len(key) == 8:
         sk = generate_subkeys(key)
         return lambda block: des_block(block, sk)
@@ -176,8 +176,8 @@ def make_block_encryptor(key: bytes):
 
 
 class DESCipher(BlockCipher):
-    """Symmetric authenticated encryption using DES (8-byte key) or 3DES (16/24-byte key)
-    in EAX mode."""
+    """symmetric authenticated encryption using des (8-byte key) or 3des (16/24-byte key)
+    in eax mode."""
 
     def __init__(self, key_size_bytes: int = 8) -> None:
         if key_size_bytes not in (8, 16, 24):

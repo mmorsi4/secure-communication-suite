@@ -8,11 +8,11 @@ from interfaces import BlockCipher
 
 
 class EncryptionWorker(threading.Thread):
-    """Worker thread that encrypts plaintext messages from a queue using AES-EAX.
+    """worker thread that encrypts plaintext messages from a queue using aes-eax.
 
-    Each message gets a fresh random nonce (AESCipher.encrypt creates a new one per
+    each message gets a fresh random nonce (aescipher.encrypt creates a new one per
     call), and the worker outputs (nonce, ciphertext, tag) so the receiver can decrypt.
-    Put None on the plaintext queue to stop the worker.
+    put none on the plaintext queue to stop the worker.
     """
 
     def __init__(

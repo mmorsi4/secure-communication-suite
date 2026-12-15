@@ -1,7 +1,8 @@
-"""Unit tests for key_management."""
+"""unit tests for key_management."""
 
 import json
 import os
+import secrets
 from pathlib import Path
 import tempfile
 import unittest
@@ -108,7 +109,7 @@ class TestSecureRandom(unittest.TestCase):
 class TestKeyManager(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.rng = SecureRandom(seed=b"key-manager-seed-" * 2)
+        cls.rng = SecureRandom(seed=b"key-manager-seed-" * 2, entropy_source=secrets.token_bytes)
         cls.km = KeyManager(rng=cls.rng)
         cls.keypair = cls.km.generate_keypair(bits=512)
 

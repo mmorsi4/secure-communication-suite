@@ -141,7 +141,7 @@ def process_block(block: bytes, H: list[int]) -> list[int]:
 
 
 def constant_time_equal(a: bytes, b: bytes) -> bool:
-    """Compare two byte strings in constant time with respect to their contents."""
+    """compare two byte strings in constant time with respect to their contents."""
     if len(a) != len(b):
         return False
     diff = 0
@@ -151,10 +151,10 @@ def constant_time_equal(a: bytes, b: bytes) -> bool:
 
 
 class SHA256Hasher(HashFunction):
-    """Computes and verifies SHA-256 digests and HMACs."""
+    """computes and verifies sha-256 digests and hmacs."""
 
     def digest(self, data: bytes | str) -> bytes:
-        """Return the raw SHA-256 digest of data."""
+        """return the raw sha-256 digest of data."""
         if isinstance(data, str):
             message = data.encode("utf-8")
         else:
@@ -185,15 +185,15 @@ class SHA256Hasher(HashFunction):
         return b"".join(value.to_bytes(4, "big") for value in H)
 
     def hexdigest(self, data: bytes | str) -> str:
-        """Return the hexadecimal SHA-256 digest of data."""
+        """return the hexadecimal sha-256 digest of data."""
         return self.digest(data).hex()
 
     def verify(self, data: bytes | str, expected_digest: bytes) -> bool:
-        """Verify data against expected_digest in constant time."""
+        """verify data against expected_digest in constant time."""
         return constant_time_equal(self.digest(data), expected_digest)
 
     def hmac_sign(self, data: bytes | str, key: bytes) -> bytes:
-        """Compute an HMAC-SHA256 tag for data using key (RFC 2104)."""
+        """compute an hmac-sha256 tag for data using key (rfc 2104)."""
         if isinstance(data, str):
             data = data.encode("utf-8")
         if len(key) > 64:
@@ -205,5 +205,5 @@ class SHA256Hasher(HashFunction):
         return self.digest(o_key_pad + self.digest(i_key_pad + data))
 
     def hmac_verify(self, data: bytes | str, key: bytes, expected_tag: bytes) -> bool:
-        """Verify an HMAC-SHA256 tag in constant time."""
+        """verify an hmac-sha256 tag in constant time."""
         return constant_time_equal(self.hmac_sign(data, key), expected_tag)
