@@ -1,5 +1,6 @@
 """unit and integration tests for services/ (protocol, vault, server, client)."""
 
+import hmac
 import json
 import os
 import secrets
@@ -72,6 +73,36 @@ class TestSecureProtocol(unittest.TestCase):
                 self.assertNotEqual(pkt1, pkt2)  # fresh nonce each call
                 self.assertEqual(proto.unpack_message(pkt1, session_key), msg)
                 self.assertEqual(proto.unpack_message(pkt2, session_key), msg)
+
+    def test_message_algorithm_choices(self):
+        sender = SecureProtocol(key_manager=KEY_MANAGER)
+        receiver = SecureProtocol(key_manager=KEY_MANAGER)
+        key = secrets.token_bytes(16)
+        default = sender.pack_message(b"default", key)
+        self.assertEqual(default[:6], b"PK01\x10\x10")
+        self.assertEqual(default[-32:], hmac.digest(key, default[:-32], "sha256"))
+        for cipher in ("AES", "DES", "3DES"):
+            for algorithm in ("SHA", "MD5"):
+                with self.subTest(cipher=cipher, hash_algorithm=algorithm):
+                    packet = sender.pack_message(b"message", key, cipher=cipher, hash_algorithm=algorithm)
+                    size = 32 if algorithm == "SHA" else 16
+                    digest = "sha256" if algorithm == "SHA" else "md5"
+                    self.assertEqual(packet[-size:], hmac.digest(key, packet[:-size], digest))
+                    self.assertEqual(packet[4], 16 if cipher == "AES" else 8)
+                    self.assertEqual(receiver.unpack_message(packet, key), b"message")
+                    other = b"PK03" if packet[:4] == b"PK01" else b"PK01"
+                    with self.assertRaises(ValueError):
+                        receiver.unpack_message(other + packet[4:], key)
+                    with self.assertRaises(ValueError):
+                        receiver.unpack_message(packet, secrets.token_bytes(16))
+
+    def test_unsupported_algorithms(self):
+        proto = SecureProtocol(key_manager=KEY_MANAGER)
+        key = secrets.token_bytes(16)
+        with self.assertRaises(ValueError):
+            proto.pack_message(b"test", key, cipher="unknown")
+        with self.assertRaises(ValueError):
+            proto.pack_message(b"test", key, hash_algorithm="sha1")
 
     def test_tampering_and_wrong_key_rejected(self):
         proto = SecureProtocol(key_manager=KEY_MANAGER)
@@ -189,6 +220,9 @@ class TestSecureServerAndClient(unittest.TestCase):
 
                 client.send_message(b"hello secure world")
                 self.assertEqual(client.receive_message(), b"alice:HELLO SECURE WORLD")
+
+                client.send_message(b"alternate", cipher="3des", hash_algorithm="md5")
+                self.assertEqual(client.receive_message(), b"alice:ALTERNATE")
 
                 # logout revokes session and blocks further data messages
                 client.logout()

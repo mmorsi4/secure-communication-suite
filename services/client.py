@@ -53,9 +53,11 @@ class SecureClient:
             raise ConnectionError("client is not connected; call connect() first")
         return self._socket, self._session_key
 
-    def _send_encrypted(self, msg_type: int, payload: bytes) -> None:
+    def _send_encrypted(
+        self, msg_type: int, payload: bytes, cipher: str = "aes", hash_algorithm: str = "sha256"
+    ) -> None:
         sock, session_key = self._require_connection()
-        packet = self.protocol.pack_message(bytes([msg_type]) + payload, session_key)
+        packet = self.protocol.pack_message(bytes([msg_type]) + payload, session_key, cipher, hash_algorithm)
         send_frame(sock, packet)
 
     def _recv_encrypted(self) -> tuple[int, bytes]:
@@ -172,11 +174,13 @@ class SecureClient:
             raise RuntimeError(resp.get("error", "logout failed"))
         self.session_token = None
 
-    def send_message(self, plaintext: bytes) -> None:
+    def send_message(
+        self, plaintext: bytes, cipher: str = "aes", hash_algorithm: str = "sha256"
+    ) -> None:
         """encrypt and send a message over the established secure channel."""
         if not isinstance(plaintext, (bytes, bytearray)):
             raise TypeError("plaintext must be bytes")
-        self._send_encrypted(MSG_DATA, bytes(plaintext))
+        self._send_encrypted(MSG_DATA, bytes(plaintext), cipher, hash_algorithm)
 
     def receive_message(self) -> bytes:
         """receive, verify, and decrypt a message from the server."""

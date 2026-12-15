@@ -1,17 +1,28 @@
-"""cryptographic wire protocol: rsa key exchange, aes-eax encryption, and sha-256 hmac framing."""
+"""cryptographic wire protocol: rsa key exchange, eax encryption, and hmac framing."""
 
+import hmac
 import socket
 import struct
 from typing import Optional
 
 from asymmetric.rsa_cipher import RSACipher
 from block_cipher.aes_cipher import AESCipher
+from block_cipher.des_cipher import DESCipher
 from hashing.sha256_hasher import SHA256Hasher
 from key_management.key_manager import KeyManager
 
 HANDSHAKE_MAGIC = b"HS01"
 PACKET_MAGIC = b"PK01"
-HMAC_SIZE = 32
+# the original packet identifier keeps default messages compatible.
+PACKET_TYPES = {
+    ("aes", "sha256"): PACKET_MAGIC,
+    ("aes", "md5"): b"PK02",
+    ("des", "sha256"): b"PK03",
+    ("des", "md5"): b"PK04",
+    ("3des", "sha256"): b"PK05",
+    ("3des", "md5"): b"PK06",
+}
+PACKET_ALGORITHMS = {magic: pair for pair, magic in PACKET_TYPES.items()}
 MAX_FRAME_SIZE = 16 * 1024 * 1024  # 16 mib cap against oversized frame allocations
 
 # inner encrypted-channel message types shared by secureserver and secureclient.
@@ -121,54 +132,76 @@ class SecureProtocol:
             )
         return session_key
 
-    def pack_message(self, plaintext: bytes, session_key: bytes) -> bytes:
-        """encrypt and integrity-protect a message for network transmission."""
+    def _message_cipher(self, cipher: str, key: bytes):
+        if cipher == "aes":
+            return self.aes_cipher, key
+        if len(key) not in (16, 24, 32) and not (cipher == "des" and len(key) == 8):
+            raise ValueError("invalid session key length for selected cipher")
+
+        # derive distinct des keys without changing the shared handshake key.
+        size = 8 if cipher == "des" else 24
+        label = b"message-key:" + cipher.encode("ascii")
+        return DESCipher(size), self.hasher.hmac_sign(label, key)[:size]
+
+    def _message_mac(self, body: bytes, key: bytes, hash_algorithm: str) -> bytes:
+        if hash_algorithm == "md5":
+            return hmac.digest(key, body, "md5")
+        return self.hasher.hmac_sign(body, key)
+
+    def pack_message(
+        self, plaintext: bytes, session_key: bytes, cipher: str = "aes", hash_algorithm: str = "sha256"
+    ) -> bytes:
+        """encrypt with aes, des or 3des and authenticate with hmac-sha256 or hmac-md5."""
         if not isinstance(plaintext, (bytes, bytearray)):
             raise TypeError("plaintext must be bytes")
         if not isinstance(session_key, (bytes, bytearray)):
             raise TypeError("session_key must be bytes")
+        cipher = cipher.lower()
+        hash_algorithm = hash_algorithm.lower()
+        if hash_algorithm in ("sha", "sha-256"):
+            hash_algorithm = "sha256"
+        magic = PACKET_TYPES.get((cipher, hash_algorithm))
+        if magic is None:
+            raise ValueError("choose AES, DES or 3DES and SHA-256 or MD5")
 
         key = bytes(session_key)
-        nonce, ciphertext, tag = self.aes_cipher.encrypt(bytes(plaintext), key)
-        body = (
-            PACKET_MAGIC
-            + struct.pack(">BB", len(nonce), len(tag))
-            + nonce
-            + tag
-            + ciphertext
-        )
-        mac = self.hasher.hmac_sign(body, key)
-        return body + mac
+        block_cipher, encryption_key = self._message_cipher(cipher, key)
+        nonce, ciphertext, tag = block_cipher.encrypt(bytes(plaintext), encryption_key)
+        body = magic + struct.pack(">BB", len(nonce), len(tag)) + nonce + tag + ciphertext
+        return body + self._message_mac(body, key, hash_algorithm)
 
     def unpack_message(self, packet: bytes, session_key: bytes) -> bytes:
-        """verify integrity and decrypt a received network packet."""
+        """authenticate the packet including its algorithm identifier, then decrypt it."""
         if not isinstance(packet, (bytes, bytearray)):
             raise TypeError("packet must be bytes")
         if not isinstance(session_key, (bytes, bytearray)):
             raise TypeError("session_key must be bytes")
 
         key = bytes(session_key)
-        packet_bytes = bytes(packet)
-        min_len = len(PACKET_MAGIC) + 2 + HMAC_SIZE
-        if len(packet_bytes) < min_len:
-            raise ValueError("packet is too short")
-        if packet_bytes[:4] != PACKET_MAGIC:
+        packet = bytes(packet)
+        algorithms = PACKET_ALGORITHMS.get(packet[:4])
+        if algorithms is None:
             raise ValueError("unexpected packet version")
+        cipher, hash_algorithm = algorithms
+        mac_size = 16 if hash_algorithm == "md5" else 32
+        if len(packet) < 6 + mac_size:
+            raise ValueError("packet is too short")
 
-        body = packet_bytes[:-HMAC_SIZE]
-        mac = packet_bytes[-HMAC_SIZE:]
-        if not self.hasher.hmac_verify(body, key, mac):
+        body, mac = packet[:-mac_size], packet[-mac_size:]
+        if not hmac.compare_digest(self._message_mac(body, key, hash_algorithm), mac):
             raise ValueError("packet HMAC integrity check failed")
 
         nonce_len, tag_len = struct.unpack(">BB", body[4:6])
         header_end = 6 + nonce_len + tag_len
-        if len(body) < header_end:
+        size = 16 if cipher == "aes" else 8
+        if nonce_len != size or tag_len != size or len(body) < header_end:
             raise ValueError("malformed packet header lengths")
 
         nonce = body[6 : 6 + nonce_len]
         tag = body[6 + nonce_len : header_end]
         ciphertext = body[header_end:]
-        return self.aes_cipher.decrypt(nonce, ciphertext, tag, key)
+        block_cipher, encryption_key = self._message_cipher(cipher, key)
+        return block_cipher.decrypt(nonce, ciphertext, tag, encryption_key)
 
     @staticmethod
     def send_frame(sock: socket.socket, data: bytes) -> None:
