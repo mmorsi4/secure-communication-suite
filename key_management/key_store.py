@@ -4,28 +4,29 @@ import re
 import secrets
 from typing import Optional
 
-from auth.kdf import pbkdf2_hmac_sha256
 from block_cipher.aes_cipher import AESCipher
+from hashing.sha256_hasher import SHA256Hasher
 from interfaces import KeyStore
 from .random_gen import SecureRandom
 
 KEY_ID_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
+KDF_ALGORITHM = "hmac_sha256_salt"
 
 
 class EncryptedFileKeyStore(KeyStore):
-    """Stores keys encrypted on disk using PBKDF2-HMAC-SHA256 and AES-256-EAX."""
+    """Educational key store using salted HMAC-SHA256 and AES-256-EAX.
+
+    The one-shot HMAC is not suitable for deriving keys from real passphrases.
+    """
 
     def __init__(
         self,
         storage_dir: str = ".keystore",
-        iterations: int = 600_000,
         rng: Optional[SecureRandom] = None,
     ) -> None:
-        if isinstance(iterations, bool) or not isinstance(iterations, int) or iterations < 1:
-            raise ValueError("iterations must be at least 1")
         self.storage_dir = storage_dir
-        self.iterations = iterations
         self.rng = rng
+        self.hasher = SHA256Hasher()
         self._cipher = AESCipher(key_size_bytes=32)
 
     def _key_path(self, key_id: str) -> Path:
@@ -44,13 +45,11 @@ class EncryptedFileKeyStore(KeyStore):
         path.parent.mkdir(parents=True, exist_ok=True)
 
         salt = self.rng.random_bytes(16) if self.rng is not None else secrets.token_bytes(16)
-        kek = pbkdf2_hmac_sha256(
-            passphrase.encode("utf-8"), salt, self.iterations, dklen=32, backend="hashlib"
-        )
+        kek = self.hasher.hmac_sign(salt, passphrase.encode("utf-8"))
         nonce, ciphertext, tag = self._cipher.encrypt(bytes(key_data), kek)
 
         payload = {
-            "iterations": self.iterations,
+            "kdf": KDF_ALGORITHM,
             "salt": salt.hex(),
             "nonce": nonce.hex(),
             "ciphertext": ciphertext.hex(),
@@ -69,7 +68,14 @@ class EncryptedFileKeyStore(KeyStore):
 
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-            iterations = int(data["iterations"])
+        except (ValueError, json.JSONDecodeError) as exc:
+            raise ValueError("Corrupted key file") from exc
+        if not isinstance(data, dict):
+            raise ValueError("Corrupted key file")
+        if data.get("kdf") != KDF_ALGORITHM:
+            raise ValueError("Unsupported key derivation algorithm; legacy key files are incompatible")
+
+        try:
             salt = bytes.fromhex(data["salt"])
             nonce = bytes.fromhex(data["nonce"])
             ciphertext = bytes.fromhex(data["ciphertext"])
@@ -77,9 +83,7 @@ class EncryptedFileKeyStore(KeyStore):
         except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
             raise ValueError("Corrupted key file") from exc
 
-        kek = pbkdf2_hmac_sha256(
-            passphrase.encode("utf-8"), salt, iterations, dklen=32, backend="hashlib"
-        )
+        kek = self.hasher.hmac_sign(salt, passphrase.encode("utf-8"))
         return self._cipher.decrypt(nonce, ciphertext, tag, kek)
 
     def delete_key(self, key_id: str) -> None:

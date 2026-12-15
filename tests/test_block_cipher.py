@@ -161,6 +161,15 @@ class TestDESCipher(unittest.TestCase):
 
 
 class TestEncryptionWorker(unittest.TestCase):
+    def test_worker_accepts_cipher_and_matches_default_aes_to_key_size(self):
+        key = secrets.token_bytes(24)
+        cipher = AESCipher(key_size_bytes=len(key))
+        worker = EncryptionWorker(queue.Queue(), queue.Queue(), key=key, cipher=cipher)
+        self.assertIs(worker.cipher, cipher)
+
+        default_cipher_worker = EncryptionWorker(queue.Queue(), queue.Queue(), key=key)
+        self.assertEqual(default_cipher_worker.cipher.key_size_bytes, len(key))
+
     def test_worker_encrypts_each_message_with_fresh_nonce(self):
         inbox, outbox = queue.Queue(), queue.Queue()
         worker = EncryptionWorker(inbox, outbox)

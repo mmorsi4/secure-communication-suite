@@ -57,7 +57,6 @@ def main() -> None:
         keystore_dir = os.path.join(workspace, "keystore")
         keystore = EncryptedFileKeyStore(
             storage_dir=keystore_dir,
-            iterations=10_000,  # fast interactive demo; default is 600_000
             rng=rng,
         )
         key_manager = KeyManager(
@@ -121,12 +120,12 @@ def main() -> None:
         bob_cert = ca.issue_certificate("bob", bob_keys["public_key"])
         assert ca.verify_certificate(bob_cert)
 
-        pw_auth = PasswordAuthenticator(rng=rng, iterations=10_000)
+        pw_auth = PasswordAuthenticator(rng=rng)
         cert_auth = CertificateAuthenticator.trusting(ca, rng=rng)
         auth_manager = AuthManager(password_auth=pw_auth, cert_auth=cert_auth, rng=rng, hasher=sha256)
         auth_manager.register_user("alice", "correct-horse-battery-2026")
         auth_manager.register_certificate("bob", bob_cert)
-        print("Registered 'alice' (PBKDF2 password) and 'bob' (CA-signed RSA certificate).")
+        print("Registered 'alice' (salted HMAC-SHA256; educational only) and 'bob' (CA-signed RSA certificate).")
 
         print("\n=== 4. Internet Services: Data in Transit (SecureServer & SecureClient) ===")
 

@@ -1,23 +1,21 @@
-"""Password-based authentication with salted PBKDF2-HMAC-SHA256 hashes.
+"""Password authentication with one-shot salted HMAC-SHA256 hashes.
 
 What is stored per user is never the password, only an encoded record
 
-    pbkdf2_sha256$<iterations>$<salt hex>$<hash hex>
+    hmac_sha256_salt$<salt hex>$<hash hex>
 
 so a stolen user table does not reveal passwords. Each user gets a fresh
 16-byte random salt from ``SecureRandom``, so identical passwords hash
-differently and precomputed (rainbow) tables are useless.
+differently. This one-shot HMAC is fast to guess offline and is not suitable
+for real password storage.
 
 Defences against online attacks:
 
 * constant-time comparison of hashes (``hmac.compare_digest``);
-* a dummy PBKDF2 run for unknown users, so response time does not reveal
+* a dummy HMAC for unknown users, so response time does not reveal
   which user_ids exist;
 * account lockout after ``max_failed_attempts`` consecutive failures;
 * a password policy (minimum length, not containing the user_id).
-
-Records written with fewer iterations than the current setting are re-hashed
-transparently on the next successful login.
 """
 
 import hmac
@@ -30,14 +28,13 @@ from dataclasses import dataclass
 from typing import Callable, Optional
 
 from auth.exceptions import UnknownUserError, UserExistsError, WeakPasswordError
-from auth.kdf import BACKENDS, pbkdf2_hmac_sha256
+from hashing.sha256_hasher import SHA256Hasher
 from interfaces import Authenticator
 from key_management.random_gen import SecureRandom
 
 logger = logging.getLogger(__name__)
 
-ALGORITHM = "pbkdf2_sha256"
-DEFAULT_ITERATIONS = 600_000  # OWASP 2023 recommendation for PBKDF2-HMAC-SHA256
+ALGORITHM = "hmac_sha256_salt"
 SALT_SIZE = 16
 HASH_SIZE = 32
 
@@ -47,7 +44,7 @@ class PasswordPolicy:
     """Minimal NIST SP 800-63B style policy: favour length over composition rules."""
 
     min_length: int = 8
-    max_length: int = 256  # bounds the KDF input to avoid denial of service
+    max_length: int = 256
     forbid_user_id: bool = True
 
     def check(self, user_id: str, password: str) -> None:
@@ -63,24 +60,25 @@ class PasswordPolicy:
 
 @dataclass(frozen=True)
 class PasswordRecord:
-    """A stored, salted password hash and the parameters used to compute it."""
+    """A stored HMAC password record."""
 
-    iterations: int
     salt: bytes
     password_hash: bytes
 
     def encode(self) -> str:
-        return f"{ALGORITHM}${self.iterations}${self.salt.hex()}${self.password_hash.hex()}"
+        return f"{ALGORITHM}${self.salt.hex()}${self.password_hash.hex()}"
 
     @classmethod
     def decode(cls, encoded: str) -> "PasswordRecord":
         try:
-            algorithm, iterations, salt_hex, hash_hex = encoded.split("$")
-            record = cls(int(iterations), bytes.fromhex(salt_hex), bytes.fromhex(hash_hex))
+            algorithm, salt_hex, hash_hex = encoded.split("$")
+            record = cls(bytes.fromhex(salt_hex), bytes.fromhex(hash_hex))
         except ValueError as exc:
             raise ValueError("malformed password record") from exc
-        if algorithm != ALGORITHM or record.iterations < 1:
+        if algorithm != ALGORITHM:
             raise ValueError(f"unsupported password record algorithm {algorithm!r}")
+        if len(record.salt) != SALT_SIZE or len(record.password_hash) != HASH_SIZE:
+            raise ValueError("malformed password record")
         return record
 
 
@@ -103,25 +101,18 @@ def _check_user_id(user_id: str) -> None:
 
 
 class PasswordAuthenticator(Authenticator):
-    """Authenticates users using salted password hashes (PBKDF2-HMAC-SHA256)."""
+    """Authenticates users using salted HMAC-SHA256 records."""
 
     def __init__(
         self,
         rng: Optional[SecureRandom] = None,
-        iterations: int = DEFAULT_ITERATIONS,
-        backend: str = "hashlib",
         policy: Optional[PasswordPolicy] = None,
         max_failed_attempts: int = 5,
         lockout_seconds: float = 300.0,
         clock: Callable[[], float] = time.time,
     ) -> None:
-        if iterations < 1:
-            raise ValueError("iterations must be at least 1")
-        if backend not in BACKENDS:
-            raise ValueError(f"backend must be one of {BACKENDS}")
         self.rng = rng or SecureRandom()
-        self.iterations = iterations
-        self.backend = backend
+        self.hasher = SHA256Hasher()
         self.policy = policy or PasswordPolicy()
         self.max_failed_attempts = max_failed_attempts
         self.lockout_seconds = lockout_seconds
@@ -134,14 +125,11 @@ class PasswordAuthenticator(Authenticator):
 
     # -- hashing -------------------------------------------------------------
 
-    def _derive(self, password: str, salt: bytes, iterations: int) -> bytes:
-        return pbkdf2_hmac_sha256(
-            _normalize_password(password), salt, iterations, HASH_SIZE, self.backend
-        )
-
     def _new_record(self, password: str) -> PasswordRecord:
         salt = self.rng.random_bytes(SALT_SIZE)
-        return PasswordRecord(self.iterations, salt, self._derive(password, salt, self.iterations))
+        password_bytes = _normalize_password(password)
+        password_hash = self.hasher.hmac_sign(salt, password_bytes)
+        return PasswordRecord(salt, password_hash)
 
     # -- Authenticator interface ---------------------------------------------
 
@@ -164,6 +152,7 @@ class PasswordAuthenticator(Authenticator):
         """Verify password against the stored salted hash for user_id."""
         if not isinstance(user_id, str) or not isinstance(password, str):
             return False
+        password_bytes = _normalize_password(password)
 
         with self._lock:
             record = self._users.get(user_id)
@@ -172,12 +161,11 @@ class PasswordAuthenticator(Authenticator):
                 return False
 
         if record is None:
-            # Same work as a real check so timing does not reveal valid user_ids.
-            self._derive(password, self._dummy_salt, self.iterations)
+            self.hasher.hmac_sign(self._dummy_salt, password_bytes)
             logger.info("failed login for unknown user")
             return False
 
-        candidate = self._derive(password, record.salt, record.iterations)
+        candidate = self.hasher.hmac_sign(record.salt, password_bytes)
         ok = hmac.compare_digest(candidate, record.password_hash)
 
         with self._lock:
@@ -187,12 +175,6 @@ class PasswordAuthenticator(Authenticator):
                 return False
             self._failures.pop(user_id, None)
 
-        if record.iterations < self.iterations:
-            upgraded = self._new_record(password)
-            with self._lock:
-                if self._users.get(user_id) == record:
-                    self._users[user_id] = upgraded
-            logger.info("upgraded password hash parameters for user %r", user_id)
         return True
 
     # -- account management --------------------------------------------------

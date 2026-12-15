@@ -149,7 +149,7 @@ class TestKeyManager(unittest.TestCase):
         self.assertEqual(restored, self.keypair)
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            store = EncryptedFileKeyStore(storage_dir=tmpdir, iterations=500, rng=self.rng)
+            store = EncryptedFileKeyStore(storage_dir=tmpdir, rng=self.rng)
             km = KeyManager(rng=self.rng, key_store=store)
             k1 = km.generate_symmetric_key(256)
             km.store_key("s1", k1, "pw")
@@ -164,14 +164,16 @@ class TestKeyManager(unittest.TestCase):
 class TestEncryptedFileKeyStore(unittest.TestCase):
     def test_save_load_delete_and_tamper_detection(self):
         with tempfile.TemporaryDirectory() as tmpdir:
-            store = EncryptedFileKeyStore(storage_dir=tmpdir, iterations=500)
+            store = EncryptedFileKeyStore(storage_dir=tmpdir)
             secret = b"\x00\xab\xcd" + os.urandom(29)
 
             store.save_key("master", secret, "pass-123")
             self.assertEqual(store.load_key("master", "pass-123"), secret)
 
             key_file = Path(tmpdir) / "master.key.json"
-            self.assertNotIn(secret.hex(), key_file.read_text(encoding="utf-8"))
+            saved_data = json.loads(key_file.read_text(encoding="utf-8"))
+            self.assertEqual(saved_data["kdf"], "hmac_sha256_salt")
+            self.assertNotIn(secret.hex(), json.dumps(saved_data))
 
             with self.assertRaises(ValueError):
                 store.load_key("master", "wrong-pass")
@@ -189,9 +191,26 @@ class TestEncryptedFileKeyStore(unittest.TestCase):
             with self.assertRaises(FileNotFoundError):
                 store.load_key("master", "pass-123")
 
+    def test_legacy_pbkdf2_key_files_are_rejected(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "legacy.key.json"
+            path.write_text(
+                json.dumps({
+                    "iterations": 500,
+                    "salt": "00" * 16,
+                    "nonce": "00" * 16,
+                    "ciphertext": "00",
+                    "tag": "00" * 16,
+                }),
+                encoding="utf-8",
+            )
+            store = EncryptedFileKeyStore(storage_dir=tmpdir)
+            with self.assertRaisesRegex(ValueError, "Unsupported key derivation"):
+                store.load_key("legacy", "pass-123")
+
     def test_invalid_key_id_rejected(self):
         with tempfile.TemporaryDirectory() as tmpdir:
-            store = EncryptedFileKeyStore(storage_dir=tmpdir, iterations=100)
+            store = EncryptedFileKeyStore(storage_dir=tmpdir)
             for bad in ("../evil", "a/b", "..", ""):
                 with self.assertRaises(ValueError):
                     store.save_key(bad, b"1234", "pw")

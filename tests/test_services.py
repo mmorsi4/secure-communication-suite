@@ -22,10 +22,6 @@ from services.protocol import SecureProtocol
 from services.server import SecureServer
 from services.vault import SecureVault
 
-FAST_ITERATIONS = 500
-FAST_KEYSTORE_ITERATIONS = 1_000
-
-
 def setUpModule() -> None:
     logging.disable(logging.CRITICAL)
 
@@ -45,7 +41,7 @@ ALICE_CERT = CA.issue_certificate("alice", ALICE_KEYS["public_key"])
 
 
 def make_auth_manager(use_ca: bool = False) -> AuthManager:
-    pw = PasswordAuthenticator(rng=RNG, iterations=FAST_ITERATIONS)
+    pw = PasswordAuthenticator(rng=RNG)
     cert = (
         CertificateAuthenticator.trusting(CA, rng=RNG)
         if use_ca
@@ -114,7 +110,6 @@ class TestSecureVault(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             store = EncryptedFileKeyStore(
                 storage_dir=os.path.join(tmp, "keystore"),
-                iterations=FAST_KEYSTORE_ITERATIONS,
                 rng=RNG,
             )
             km = KeyManager(rng=RNG, key_store=store, asymmetric_cipher=RSA)

@@ -4,7 +4,7 @@ Runs offline: ``OfflineRandom`` replaces the QRNG-backed ``trng()`` with the OS
 CSPRNG so the daily QRNG quota is not consumed.
 """
 
-import hashlib
+import hmac
 import json
 import logging
 import os
@@ -13,7 +13,6 @@ import tempfile
 import unittest
 
 from asymmetric.rsa_cipher import RSACipher
-from auth import kdf
 from auth.auth_manager import AuthManager
 from auth.cert_auth import CertificateAuthenticator, challenge_message, sign_challenge
 from auth.certificates import Certificate, CertificateAuthority, verify_certificate
@@ -22,9 +21,6 @@ from auth.password_auth import PasswordAuthenticator, PasswordPolicy, PasswordRe
 from auth.signatures import emsa_pkcs1_v15_encode, sign_bytes, verify_bytes
 from hashing.sha256_hasher import SHA256Hasher
 from key_management.random_gen import SecureRandom
-
-FAST_ITERATIONS = 1_000
-
 
 def setUpModule() -> None:
     logging.disable(logging.CRITICAL)  # expected lockout/revocation warnings are noise here
@@ -63,55 +59,12 @@ ALICE_KEYS, BOB_KEYS, MALLORY_KEYS = _KEYS
 
 
 def make_password_auth(**kwargs) -> PasswordAuthenticator:
-    kwargs.setdefault("iterations", FAST_ITERATIONS)
     return PasswordAuthenticator(rng=RNG, **kwargs)
 
 
 # ---------------------------------------------------------------------------
-# PBKDF2
+# Salted HMAC-SHA256
 # ---------------------------------------------------------------------------
-
-
-class TestPBKDF2(unittest.TestCase):
-    CASES = [
-        (b"password", b"salt", 1, 32),
-        (b"password", b"salt", 2, 32),
-        (b"passwd", b"salt", 1, 64),  # RFC 7914 section 11 parameters
-        (b"passwordPASSWORDpassword", b"saltSALTsaltSALTsaltSALTsaltSALTsalt", 50, 40),
-        (b"k" * 100, b"long-key-is-hashed-first", 3, 20),
-        (b"", b"empty-password", 2, 32),
-        (b"pass\x00word", b"sa\x00lt", 10, 16),
-    ]
-
-    def test_builtin_matches_hashlib(self):
-        for password, salt, iterations, dklen in self.CASES:
-            with self.subTest(password=password, iterations=iterations, dklen=dklen):
-                expected = hashlib.pbkdf2_hmac("sha256", password, salt, iterations, dklen)
-                self.assertEqual(kdf.pbkdf2_hmac_sha256(password, salt, iterations, dklen, "builtin"), expected)
-                self.assertEqual(kdf.pbkdf2_hmac_sha256(password, salt, iterations, dklen, "hashlib"), expected)
-
-    def test_rfc7914_vector(self):
-        expected = bytes.fromhex(
-            "55ac046e56e3089fec1691c22544b605f94185216dde0465e68b9d57c20dacbc"
-            "49ca9cccf179b645991664b39d77ef317c71b845b1e30bd509112041d3a19783"
-        )
-        self.assertEqual(kdf.pbkdf2_hmac_sha256(b"passwd", b"salt", 1, 64, "builtin"), expected)
-
-    def test_precomputed_hmac_matches_project_hmac(self):
-        hasher = SHA256Hasher()
-        for key in (b"", b"key", b"x" * 64, b"y" * 65):
-            for data in (b"", b"abc", b"z" * 200):
-                self.assertEqual(kdf._HMACSHA256(key).mac(data), hasher.hmac_sign(data, key))
-
-    def test_invalid_arguments(self):
-        with self.assertRaises(ValueError):
-            kdf.pbkdf2_hmac_sha256(b"p", b"s", 0)
-        with self.assertRaises(ValueError):
-            kdf.pbkdf2_hmac_sha256(b"p", b"s", 1, 0)
-        with self.assertRaises(ValueError):
-            kdf.pbkdf2_hmac_sha256(b"p", b"s", 1, backend="nope")
-        with self.assertRaises(TypeError):
-            kdf.pbkdf2_hmac_sha256("p", b"s", 1)
 
 
 # ---------------------------------------------------------------------------
@@ -158,11 +111,11 @@ class TestPasswordAuthenticator(unittest.TestCase):
         self.assertNotEqual(a.salt, b.salt)
         self.assertNotEqual(a.password_hash, b.password_hash)
         self.assertNotIn("correct horse battery", json.dumps(records))
-        self.assertTrue(records["alice"].startswith(f"pbkdf2_sha256${FAST_ITERATIONS}$"))
+        self.assertTrue(records["alice"].startswith("hmac_sha256_salt$"))
 
-    def test_record_matches_independent_pbkdf2(self):
+    def test_record_matches_independent_hmac(self):
         record = PasswordRecord.decode(self.auth.export_records()["alice"])
-        expected = hashlib.pbkdf2_hmac("sha256", b"correct horse battery", record.salt, record.iterations, 32)
+        expected = hmac.new(b"correct horse battery", record.salt, "sha256").digest()
         self.assertEqual(record.password_hash, expected)
 
     def test_lockout_after_repeated_failures(self):
@@ -206,14 +159,6 @@ class TestPasswordAuthenticator(unittest.TestCase):
         with self.assertRaises(UnknownUserError):
             self.auth.remove_user("alice")
 
-    def test_rehash_on_login_when_iterations_increase(self):
-        stronger = make_password_auth(iterations=FAST_ITERATIONS * 2)
-        stronger.import_records(self.auth.export_records())
-        self.assertTrue(stronger.authenticate("alice", "correct horse battery"))
-        upgraded = PasswordRecord.decode(stronger.export_records()["alice"])
-        self.assertEqual(upgraded.iterations, FAST_ITERATIONS * 2)
-        self.assertTrue(stronger.authenticate("alice", "correct horse battery"))
-
     def test_save_and_load(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "users.json")
@@ -224,7 +169,12 @@ class TestPasswordAuthenticator(unittest.TestCase):
         self.assertFalse(restored.authenticate("alice", "wrong password!"))
 
     def test_malformed_record(self):
-        for bad in ("", "md5$1$00$00", "pbkdf2_sha256$x$00$00", "pbkdf2_sha256$0$00$00"):
+        for bad in (
+            "",
+            "md5$00$00",
+            "pbkdf2_sha256$1$00$00",
+            "hmac_sha256_salt$00$00",
+        ):
             with self.subTest(record=bad), self.assertRaises(ValueError):
                 PasswordRecord.decode(bad)
 
@@ -232,19 +182,9 @@ class TestPasswordAuthenticator(unittest.TestCase):
         self.auth.register("carol", "café au lait!")  # precomposed e-acute
         self.assertTrue(self.auth.authenticate("carol", "café au lait!"))  # e + combining accent
 
-    def test_builtin_backend_end_to_end(self):
-        auth = make_password_auth(iterations=50, backend="builtin")
-        auth.register("dave", "from scratch sha")
-        self.assertTrue(auth.authenticate("dave", "from scratch sha"))
-        self.assertFalse(auth.authenticate("dave", "from scratch shA"))
-        # Records are interchangeable between engines.
-        other = make_password_auth(iterations=50, backend="hashlib")
-        other.import_records(auth.export_records())
-        self.assertTrue(other.authenticate("dave", "from scratch sha"))
-
     def test_salt_comes_from_secure_random(self):
         rng = OfflineRandom()
-        auth = PasswordAuthenticator(rng=rng, iterations=FAST_ITERATIONS)
+        auth = PasswordAuthenticator(rng=rng)
         auth.register("erin", "random salt please")
         self.assertEqual(rng.calls, 1)
 

@@ -4,6 +4,7 @@ import threading
 from typing import Optional
 
 from block_cipher.aes_cipher import AESCipher
+from interfaces import BlockCipher
 
 
 class EncryptionWorker(threading.Thread):
@@ -19,12 +20,15 @@ class EncryptionWorker(threading.Thread):
         plaintext_queue: queue.Queue,
         ciphertext_queue: queue.Queue,
         key: Optional[bytes] = None,
+        cipher: Optional[BlockCipher] = None,
     ) -> None:
         super().__init__()
         self.plaintext_queue = plaintext_queue
         self.ciphertext_queue = ciphertext_queue
-        self.key = key or secrets.token_bytes(16)  # AES key must be 16, 24, or 32 bytes long
-        self.cipher = AESCipher(key_size_bytes=len(self.key))
+        self.key = key if key is not None else secrets.token_bytes(16)
+        self.cipher = (
+            cipher if cipher is not None else AESCipher(key_size_bytes=len(self.key))
+        )
 
     def run(self) -> None:
         while True:
