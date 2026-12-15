@@ -66,7 +66,7 @@ class TestSecureRandom(unittest.TestCase):
         with self.assertRaises(ValueError):
             rng.random_below(0)
 
-    def test_qci_oauth_caching_401_refresh_and_chunking(self):
+    def test_qci_access_token_cache_401_refresh_and_chunking(self):
         auth_calls = 0
         qrng_calls = 0
         requested_sizes: list[int] = []
@@ -79,7 +79,6 @@ class TestSecureRandom(unittest.TestCase):
                     200,
                     {
                         "access_token": f"tok-{auth_calls}",
-                        "expires_at_rfc3339": "2099-01-01T00:00:00Z",
                     },
                 )
             if url.endswith("/qrng/random_numbers"):
@@ -90,10 +89,11 @@ class TestSecureRandom(unittest.TestCase):
                 return _FakeResponse(200, [(i + qrng_calls) % 256 for i in range(json["n_samples"])])
             raise AssertionError(f"Unexpected URL: {url}")
 
-        rng = SecureRandom(api_key="dummy-refresh", api_url="https://api.qci-prod.com/")
-        with patch("key_management.random_gen.requests.post", side_effect=fake_post):
-            b1 = rng.trng(4)
-            b2 = rng.trng(QCI_MAX_SAMPLES_PER_REQUEST + 3)
+        with patch.dict(os.environ, {"QCI_API_TOKEN": "dummy-refresh"}, clear=True):
+            rng = SecureRandom()
+            with patch("key_management.random_gen.requests.post", side_effect=fake_post):
+                b1 = rng.trng(4)
+                b2 = rng.trng(QCI_MAX_SAMPLES_PER_REQUEST + 3)
 
         self.assertEqual(b1, bytes([1, 2, 3, 4]))
         self.assertEqual(len(b2), QCI_MAX_SAMPLES_PER_REQUEST + 3)
@@ -102,7 +102,7 @@ class TestSecureRandom(unittest.TestCase):
 
         with patch.dict(os.environ, {}, clear=True):
             with self.assertRaises(RuntimeError):
-                SecureRandom(api_key=None).trng(8)
+                SecureRandom().trng(8)
 
 
 class TestKeyManager(unittest.TestCase):

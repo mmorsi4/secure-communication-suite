@@ -1,17 +1,14 @@
-from datetime import datetime, timedelta, timezone
+import hashlib
 import os
 from typing import Any, Callable, Optional
 
 from dotenv import load_dotenv
 import requests
 
-from hashing.sha256_hasher import SHA256Hasher
-
 load_dotenv()
 
 QCI_API_URL = "https://api.qci-prod.com"
 QCI_MAX_SAMPLES_PER_REQUEST = 1_000_000
-TOKEN_REFRESH_MARGIN = timedelta(seconds=60)
 
 
 class SecureRandom:
@@ -19,44 +16,24 @@ class SecureRandom:
 
     def __init__(
         self,
-        api_key: Optional[str] = None,
-        api_url: Optional[str] = None,
-        *,
         seed: Optional[bytes] = None,
         entropy_source: Optional[Callable[[int], bytes]] = None,
     ) -> None:
-        self._explicit_api_key = api_key
-        self._explicit_api_url = api_url
         self._entropy_source = entropy_source
-        self._hasher = SHA256Hasher()
         self._seed = bytes(seed) if seed is not None else None
         self._counter = 0
         self._access_token: Optional[str] = None
-        self._token_expires_at: Optional[datetime] = None
 
-    def _qci_base_url(self) -> str:
-        explicit_url = getattr(self, "_explicit_api_url", None)
-        base = explicit_url or os.environ.get("QCI_API_URL") or QCI_API_URL
-        return base.rstrip("/")
-
-    def _acquire_access_token(self, force_refresh: bool = False) -> str:
-        now = datetime.now(timezone.utc)
-        if (
-            not force_refresh
-            and self._access_token is not None
-            and (
-                self._token_expires_at is None
-                or now + TOKEN_REFRESH_MARGIN < self._token_expires_at
-            )
-        ):
+    def _acquire_access_token(self) -> str:
+        if self._access_token is not None:
             return self._access_token
 
-        api_key = getattr(self, "_explicit_api_key", None) or os.environ.get("QCI_API_TOKEN")
+        api_key = os.environ.get("QCI_API_TOKEN")
         if not api_key:
             raise RuntimeError("QCI_API_TOKEN is not set.")
 
         response = requests.post(
-            f"{self._qci_base_url()}/auth/v1/access-tokens",
+            f"{QCI_API_URL}/auth/v1/access-tokens",
             json={"refresh_token": api_key},
             timeout=15,
         )
@@ -66,16 +43,7 @@ class SecureRandom:
         if not isinstance(access_token, str) or not access_token:
             raise RuntimeError("QCI auth response did not include a valid access_token.")
 
-        expires_at: Optional[datetime] = None
-        raw_expiry = payload.get("expires_at_rfc3339")
-        if isinstance(raw_expiry, str) and raw_expiry:
-            parsed = datetime.fromisoformat(raw_expiry)
-            if parsed.tzinfo is None:
-                parsed = parsed.replace(tzinfo=timezone.utc)
-            expires_at = parsed
-
         self._access_token = access_token
-        self._token_expires_at = expires_at
         return access_token
 
     @staticmethod
@@ -95,7 +63,7 @@ class SecureRandom:
 
     def _fetch_qci_chunk(self, num_bytes: int) -> bytes:
         token = self._acquire_access_token()
-        url = f"{self._qci_base_url()}/qrng/random_numbers"
+        url = f"{QCI_API_URL}/qrng/random_numbers"
         body = {
             "distribution": "uniform_discrete",
             "output_type": "decimal",
@@ -109,8 +77,8 @@ class SecureRandom:
         }
         response = requests.post(url, headers=headers, json=body, timeout=15)
         if response.status_code == 401:
-            token = self._acquire_access_token(force_refresh=True)
-            headers["Authorization"] = f"Bearer {token}"
+            self._access_token = None
+            headers["Authorization"] = f"Bearer {self._acquire_access_token()}"
             response = requests.post(url, headers=headers, json=body, timeout=15)
 
         response.raise_for_status()
@@ -142,23 +110,13 @@ class SecureRandom:
         if length == 0:
             return b""
 
-        seed = getattr(self, "_seed", None)
-        if seed is None:
-            entropy_source = getattr(self, "_entropy_source", None)
-            seed = entropy_source(32) if entropy_source is not None else self.trng(32)
-            self._seed = seed
-
-        hasher = getattr(self, "_hasher", None)
-        if hasher is None:
-            hasher = SHA256Hasher()
-            self._hasher = hasher
-
-        counter = getattr(self, "_counter", 0)
+        if self._seed is None:
+            source = self._entropy_source or self.trng
+            self._seed = bytes(source(32))
         out = bytearray()
         while len(out) < length:
-            out.extend(hasher.digest(seed + counter.to_bytes(8, "big")))
-            counter += 1
-        self._counter = counter
+            out.extend(hashlib.sha256(self._seed + self._counter.to_bytes(8, "big")).digest())
+            self._counter += 1
         return bytes(out[:length])
 
     def random_below(self, upper_bound: int) -> int:
