@@ -3,6 +3,7 @@
 import json
 import socket
 import threading
+from dataclasses import dataclass, field
 from typing import Callable, Optional
 
 from auth.auth_manager import AuthManager
@@ -19,6 +20,17 @@ from .protocol import (
 MessageHandler = Callable[[str, bytes], Optional[bytes]]
 
 
+@dataclass(repr=False)
+class _Peer:
+    """Serialize server-initiated messages with replies on the same TCP stream."""
+
+    conn: socket.socket
+    key: bytes
+    user: Optional[str] = None
+    token: Optional[str] = None
+    write_lock: threading.Lock = field(default_factory=threading.Lock)
+
+
 class SecureServer:
     """tcp server that authenticates clients and exchanges encrypted messages."""
 
@@ -33,6 +45,8 @@ class SecureServer:
         key_bits: int = 2048,
         require_auth: bool = True,
         message_handler: Optional[MessageHandler] = None,
+        on_presence: Optional[Callable[[str, bool], None]] = None,
+        single_client: bool = False,
     ) -> None:
         self.host = host
         self.port = port
@@ -46,13 +60,16 @@ class SecureServer:
         self._private_key: tuple[int, ...] = tuple(keypair["private_key"])
         self.require_auth = require_auth
         self.message_handler: MessageHandler = message_handler or (lambda _uid, data: data)
+        self.on_presence = on_presence
+        self.single_client = single_client
+        self._peers: dict[socket.socket, _Peer] = {}
 
         self._socket: Optional[socket.socket] = None
         self._stop_event = threading.Event()
         self._accept_thread: Optional[threading.Thread] = None
         self._lock = threading.Lock()
         self._client_sockets: set[socket.socket] = set()
-        self._client_threads: list[threading.Thread] = []
+        self._client_threads: set[threading.Thread] = set()
 
     def __enter__(self) -> "SecureServer":
         self.start()
@@ -73,8 +90,12 @@ class SecureServer:
         self._stop_event.clear()
         srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        srv.bind((self.host, self.port))
-        srv.listen(64)
+        try:
+            srv.bind((self.host, self.port))
+            srv.listen(64)
+        except OSError:
+            srv.close()
+            raise
         srv.settimeout(0.2)
         self.port = srv.getsockname()[1]
         self._socket = srv
@@ -120,23 +141,46 @@ class SecureServer:
             self._client_threads.clear()
 
     def _accept_loop(self) -> None:
-        while not self._stop_event.is_set() and self._socket is not None:
+        listener = self._socket
+        while not self._stop_event.is_set() and listener is not None:
             try:
-                conn, _addr = self._socket.accept()
+                conn, _addr = listener.accept()
             except socket.timeout:
                 continue
             except OSError:
                 break
 
             with self._lock:
+                if self._stop_event.is_set():
+                    conn.close()
+                    break
                 self._client_sockets.add(conn)
                 thread = threading.Thread(
                     target=self._handle_client,
                     args=(conn,),
                     daemon=True,
                 )
-                self._client_threads.append(thread)
+                self._client_threads.add(thread)
                 thread.start()
+
+    def send_message(
+        self, user_id: str, plaintext: bytes, cipher: str = "aes", hash_algorithm: str = "sha256"
+    ) -> None:
+        """Push a message to a single logged-in client without waiting for a request."""
+        with self._lock:
+            matches = [peer for peer in self._peers.values() if peer.user == user_id]
+        if not matches:
+            raise ConnectionError("Waiting for the client to sign in.")
+        if len(matches) > 1:
+            raise ConnectionError("Multiple clients signed in. Keep only one connection open.")
+        peer = matches[0]
+        with peer.write_lock:
+            if self.auth_manager.validate_session(peer.token) != user_id:
+                raise PermissionError("Client session ended. Ask the client to reconnect.")
+            packet = self.protocol.pack_message(
+                bytes([MSG_DATA]) + plaintext, peer.key, cipher, hash_algorithm
+            )
+            send_frame(peer.conn, packet)
 
     @staticmethod
     def _close_socket(sock: socket.socket) -> None:
@@ -247,10 +291,9 @@ class SecureServer:
         return {"ok": False, "error": f"unknown action: {action!r}"}, authenticated_user, session_token
 
     def _handle_client(self, conn: socket.socket) -> None:
-        authenticated_user: Optional[str] = None
-        session_token: Optional[str] = None
         try:
             session_key = self._perform_handshake(conn)
+            peer = _Peer(conn, session_key)
             while not self._stop_event.is_set():
                 packet = recv_frame(conn)
                 inner = self.protocol.unpack_message(packet, session_key)
@@ -260,25 +303,39 @@ class SecureServer:
                 msg_type, body = inner[0], inner[1:]
                 if msg_type == MSG_CONTROL:
                     req = json.loads(body.decode("utf-8"))
-                    reply, authenticated_user, session_token = self._handle_control(
-                        req, authenticated_user, session_token
-                    )
-                    self._send_control(conn, session_key, reply)
+                    if not isinstance(req, dict):
+                        raise ValueError("invalid control message")
+                    previous = peer.user
+                    with peer.write_lock:
+                        reply, user, token = self._handle_control(req, peer.user, peer.token)
+                        with self._lock:
+                            if self.single_client and user and self._peers and conn not in self._peers:
+                                if req.get("action") != "auth_token":
+                                    self.auth_manager.logout(token)
+                                reply = {"ok": False, "error": "A client is already connected."}
+                                user, token = None, None
+                            peer.user, peer.token = user, token
+                            if user:
+                                self._peers[conn] = peer
+                            else:
+                                self._peers.pop(conn, None)
+                        self._send_control(conn, session_key, reply)
+                    if self.on_presence and previous != user:
+                        if previous:
+                            self.on_presence(previous, False)
+                        if user:
+                            self.on_presence(user, True)
                 elif msg_type == MSG_DATA:
                     if self.require_auth:
-                        active_user = (
-                            self.auth_manager.validate_session(session_token)
-                            if session_token is not None
-                            else None
-                        )
-                        if active_user is None:
-                            self._send_error(conn, session_key, "authentication required")
+                        if self.auth_manager.validate_session(peer.token) is None:
+                            with peer.write_lock:
+                                self._send_error(conn, session_key, "authentication required")
                             continue
-                        authenticated_user = active_user
 
-                    response = self.message_handler(authenticated_user or "anonymous", body)
+                    response = self.message_handler(peer.user or "anonymous", body)
                     if response is not None:
-                        self._send_encrypted(conn, session_key, MSG_DATA, response)
+                        with peer.write_lock:
+                            self._send_encrypted(conn, session_key, MSG_DATA, response)
                 else:
                     raise ValueError(f"unsupported message type: {msg_type}")
         except (OSError, ValueError):
@@ -286,4 +343,10 @@ class SecureServer:
         finally:
             with self._lock:
                 self._client_sockets.discard(conn)
+                peer = self._peers.pop(conn, None)
+                self._client_threads.discard(threading.current_thread())
             self._close_socket(conn)
+            if self.single_client and peer:
+                self.auth_manager.logout(peer.token)
+            if self.on_presence and peer:
+                self.on_presence(peer.user, False)

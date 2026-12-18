@@ -96,10 +96,15 @@ class SecureClient:
         self._socket = sock
         try:
             hello = json.loads(recv_frame(sock).decode("utf-8"))
-            if hello.get("type") != "server_hello" or "public_key" not in hello:
+            if not isinstance(hello, dict) or hello.get("type") != "server_hello":
                 raise ValueError("invalid server_hello message")
-            n, e = hello["public_key"]
-            self.server_public_key = (int(n), int(e))
+            key = hello.get("public_key")
+            if not isinstance(key, list) or len(key) != 2 or not all(type(v) is int for v in key):
+                raise ValueError("invalid server public key")
+            n, e = key
+            if n <= 0 or n.bit_length() > 8192 or not 1 < e < n:
+                raise ValueError("invalid server public key")
+            self.server_public_key = (n, e)
 
             hs_payload, session_key = self.protocol.create_handshake(self.server_public_key)
             send_frame(sock, hs_payload)
@@ -109,7 +114,7 @@ class SecureClient:
             if msg_type != MSG_CONTROL:
                 raise ValueError("expected handshake confirmation")
             ack = json.loads(raw.decode("utf-8"))
-            if not ack.get("ok") or ack.get("type") != "handshake_ok":
+            if not isinstance(ack, dict) or not ack.get("ok") or ack.get("type") != "handshake_ok":
                 raise ConnectionError("server rejected handshake")
 
             if token is not None:
@@ -118,7 +123,7 @@ class SecureClient:
                 self.authenticate_password(user_id, password)
             elif user_id is not None and private_key is not None:
                 self.authenticate_certificate(user_id, private_key)
-        except Exception:
+        except (Exception, KeyboardInterrupt):
             self.close()
             raise
 
@@ -191,6 +196,11 @@ class SecureClient:
         if msg_type != MSG_DATA:
             raise ValueError(f"unexpected message type: {msg_type}")
         return payload
+
+    def set_timeout(self, seconds: Optional[float]) -> None:
+        """Allow an interactive chat to wait indefinitely after the timed login."""
+        sock, _ = self._require_connection()
+        sock.settimeout(seconds)
 
     def close(self) -> None:
         """close the connection."""

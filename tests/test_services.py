@@ -54,7 +54,7 @@ class TestSecureProtocol(unittest.TestCase):
         accepted2 = proto.accept_handshake(payload2, SERVER_KEYPAIR["private_key"])
         self.assertEqual(accepted2, created)
 
-    def test_handshake_rejects_tampered_rsa_oaep_payload(self):
+    def test_handshake_rejects_tampered_rsa_wrapped_key(self):
         proto = SecureProtocol(key_manager=KEY_MANAGER)
         payload = bytearray(proto.initiate_handshake(SERVER_KEYPAIR["public_key"]))
         payload[-1] ^= 0x01
@@ -157,7 +157,8 @@ class TestSecureVault(unittest.TestCase):
             with open(vault_file, "r", encoding="utf-8") as handle:
                 raw_disk = handle.read()
             self.assertNotIn("Top secret", raw_disk)
-            self.assertNotIn(vault.hasher.hexdigest(payload), raw_disk)
+            self.assertNotIn(payload.hex(), raw_disk.lower())
+            self.assertNotIn(vault.hasher.hexdigest(payload), raw_disk.lower())
 
             vault.retrieve_file("my_secret", dst, loaded_key)
             with open(dst, "rb") as handle:

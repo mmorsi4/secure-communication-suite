@@ -141,7 +141,7 @@ def main() -> None:
             server_keypair=server_kp,
             message_handler=server_handler,
         ) as server:
-            print(f"SecureServer listening on {server.host}:{server.port} (RSA-OAEP + AES-256-EAX + HMAC-SHA256).")
+            print(f"SecureServer listening on {server.host}:{server.port} (RSA key exchange + AES-256-EAX + HMAC-SHA256).")
 
             # scenario a: password login, encrypted messaging, and logout enforcement
             with SecureClient(server.host, server.port, protocol=make_protocol()) as alice_client:
@@ -218,4 +218,13 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Secure Communication Suite")
+    parser.add_argument("--demo", action="store_true", help="run the automated demonstration")
+    if parser.parse_args().demo:
+        main()
+    else:
+        from tui import run
+
+        run()

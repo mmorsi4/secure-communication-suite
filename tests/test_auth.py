@@ -4,6 +4,7 @@ runs offline: the test generator replaces the qrng-backed ``trng()`` with the os
 csprng so the daily qrng quota is not consumed.
 """
 
+import hashlib
 import hmac
 import json
 import os
@@ -343,9 +344,15 @@ class TestCertificateAuthenticatorRawKeys(unittest.TestCase):
         self.assertFalse(self.auth.authenticate("bob", self.respond("alice", ALICE_KEYS, challenge)))
 
     def test_signature_covers_context_and_user(self):
-        msg = challenge_message("alice", b"\x01" * 32)
-        self.assertIn(b"alice", msg)
-        self.assertNotEqual(msg, challenge_message("alicf", b"\x01" * 32))
+        challenge = bytes(range(32))
+        # The protocol encodes the username length as two big-endian bytes.
+        expected = b"CSE461-SecureSuite-ChallengeResponse-v1\x00\x05alice" + challenge
+        self.assertEqual(challenge_message("alice", challenge), expected)
+        self.assertNotEqual(challenge_message("alicf", challenge), expected)
+
+        signature = sign_challenge("alice", challenge, ALICE_KEYS["private_key"], RSA)
+        digest = int.from_bytes(hashlib.sha256(expected).digest(), "big")
+        self.assertTrue(RSA.verify(digest, signature, ALICE_KEYS["public_key"]))
 
     def test_unknown_user_and_bad_input(self):
         challenge = self.auth.create_challenge()

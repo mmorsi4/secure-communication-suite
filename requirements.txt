@@ -1,0 +1,4 @@
+python-dotenv
+requests
+prompt-toolkit>=3.0,<4
+pycryptodome
